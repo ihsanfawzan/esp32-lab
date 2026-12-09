@@ -1,0 +1,970 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ESP32 IoT Demo</title>
+<meta name="claude:search" content="A step-by-step interactive lab for an ESP32 sensor node with a NEO-6M GPS, a DHT22 temperature and humidity sensor and an MPU6050 accelerometer and gyroscope. You meet each module on a drawn workbench, wire it by clicking pins, upload a simulated sketch, then explore a live dashboard. Technical terms have ? buttons with explanations and references, plus an A–Z glossary. It can also read real JSON frames from an ESP32 over Web Serial. Similar to a guided electronics tutorial or hardware learning module.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Zen+Kaku+Gothic+New:wght@500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* House layout + guided-lab flow: workbench stage with callouts, step strip, progress, one step panel with prev/next.
+   One data path: the simulated board and Web Serial both feed handleLine() -> ingest(frame). */
+:root{
+  --bg:#f5f6f8; --surface:#ffffff; --fg:#1a2030; --muted:#5b6475; --line:#d9dde5;
+  --accent:#c63a2e; --ink:#24345c;
+  --ok:#2f7a4b; --ok-bg:#e3f2e8; --warn:#9a6a10; --warn-bg:#fbf0d8;
+  --bad:#b0332a; --bad-bg:#fbe3e0; --idle:#5b6475; --idle-bg:#eceef2;
+  --f-display:"Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Yu Gothic",system-ui,sans-serif;
+  --f-body:"BIZ UDPGothic","Hiragino Sans","Yu Gothic UI",system-ui,sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#12151c; --surface:#1a1f29; --fg:#e7eaf0; --muted:#9aa3b4; --line:#2c3341;
+  --accent:#ef6a5c; --ink:#9db1e4;
+  --ok:#7fd19c; --ok-bg:#1d3326; --warn:#e8c063; --warn-bg:#352a12;
+  --bad:#f08a80; --bad-bg:#3a1d1a; --idle:#a6aebd; --idle-bg:#252b36; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12151c; --surface:#1a1f29; --fg:#e7eaf0; --muted:#9aa3b4; --line:#2c3341;
+  --accent:#ef6a5c; --ink:#9db1e4;
+  --ok:#7fd19c; --ok-bg:#1d3326; --warn:#e8c063; --warn-bg:#352a12;
+  --bad:#f08a80; --bad-bg:#3a1d1a; --idle:#a6aebd; --idle-bg:#252b36; color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.75;overflow-x:clip}
+.wrap{max-width:960px;margin:0 auto;padding-block:28px 64px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  display:grid;gap:28px}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;line-height:1.3;margin:0}
+h1{font-size:clamp(26px,4.4vw,38px);font-weight:900;letter-spacing:.01em}
+h2{font-size:21px;font-weight:700;display:flex;align-items:baseline;gap:10px}
+h2 .no{font-family:var(--f-mono);font-size:12px;color:var(--accent);letter-spacing:.08em}
+h3{font-size:16px;font-weight:700}
+p{margin:0;max-width:68ch}
+code,.mono{font-family:var(--f-mono);font-size:.88em}
+a{color:var(--ink)}
+section,article{display:grid;gap:16px;min-width:0}
+[hidden]{display:none!important}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+
+.slip{border:1.5px solid var(--ink);border-radius:4px;background:var(--surface);display:grid;grid-template-columns:1fr auto}
+.slip .main{padding:20px 22px 18px;display:grid;gap:8px;min-width:0}
+.slip .stamp{border-left:1.5px dashed var(--ink);padding:16px 20px;display:grid;place-content:center;text-align:center;min-width:150px}
+.stamp .ring{width:92px;height:92px;border-radius:50%;border:2.5px solid var(--accent);color:var(--accent);display:grid;place-content:center;font-family:var(--f-display);font-weight:900;font-size:13px;line-height:1.25;transform:rotate(-8deg);margin:0 auto}
+.stamp .ring b{font-size:22px;display:block}
+.eyebrow{font-family:var(--f-mono);font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.meta{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--muted)}
+.meta b{color:var(--fg);font-weight:700}
+@media (max-width:620px){.slip{grid-template-columns:1fr}.slip .stamp{border-left:0;border-top:1.5px dashed var(--ink)}}
+
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.kv{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;display:grid;gap:4px;min-width:0;align-content:start}
+.kv .k{font-size:12.5px;color:var(--muted)}
+.kv .v{font-family:var(--f-display);font-weight:700;font-size:16px;line-height:1.4;font-variant-numeric:tabular-nums}
+.bar{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.bar span{height:10px;border-radius:2px;background:var(--idle-bg);border:1px solid var(--line)}
+.bar .m{background:var(--ok);border-color:var(--ok)}
+.bar .p{background:transparent;border:2px solid var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12.5px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.chip{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap;justify-self:start}
+.c-ok{color:var(--ok);background:var(--ok-bg)} .c-warn{color:var(--warn);background:var(--warn-bg)}
+.c-bad{color:var(--bad);background:var(--bad-bg)} .c-idle{color:var(--idle);background:var(--idle-bg)}
+.tl{list-style:none;margin:0;padding:0;display:grid;border-left:2px solid var(--line);margin-left:6px}
+.tl li{position:relative;padding:0 0 16px 22px;display:grid;gap:2px}
+.tl li::before{content:"";position:absolute;left:-7px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--ink)}
+.tl li.hot::before{border-color:var(--accent);background:var(--accent)}
+.tl .when{font-family:var(--f-mono);font-size:12.5px;color:var(--accent)}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:560px;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:9px 14px;border-bottom:1px solid var(--line)}
+th{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.04em;background:var(--bg)}
+tr:last-child td{border-bottom:0}
+td.n{font-family:var(--f-mono);color:var(--ink);font-weight:500;white-space:nowrap}
+.risks{display:grid;gap:8px}
+.risk{display:grid;grid-template-columns:6px 1fr;gap:14px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 16px 12px 0;overflow:hidden}
+.risk::before{content:"";border-radius:0 3px 3px 0}
+.risk.r-bad::before{background:var(--bad)} .risk.r-warn::before{background:var(--warn)} .risk.r-idle::before{background:var(--idle)} .risk.r-ok::before{background:var(--ok)}
+.risk>div{display:grid;gap:2px;min-width:0}
+.next{counter-reset:n;list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.next li{counter-increment:n;display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start}
+.next li::before{content:counter(n);font-family:var(--f-mono);font-size:13px;color:var(--surface);background:var(--ink);border-radius:50%;width:24px;height:24px;display:grid;place-content:center;margin-top:2px}
+.foot{font-size:12.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:16px}
+
+/* lab */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:18px;display:grid;gap:14px;min-width:0}
+.lab{display:grid;gap:14px;min-width:0}.lab>*,.wrap>*{min-width:0}
+.stagebox{background:var(--surface);border:1px solid var(--line);border-radius:6px;overflow-x:auto}
+#stage{display:block;width:100%;min-width:560px;height:auto}
+#stage text{font-family:var(--f-body)}
+.pl{font:500 9.5px var(--f-mono)!important;fill:#e8ebf1}
+.dec{fill:#8c7a3c}
+.pin{fill:#d9b44a;stroke:#5b4a14;stroke-width:1.5}
+.pin.hl{stroke:var(--accent);stroke-width:3.5}
+.wiring .pin{cursor:pointer}
+.wiring .pin:hover{fill:#ffe08a}
+.pin.sel{fill:var(--accent);stroke:#fff;stroke-width:3}
+.pin:focus-visible{outline:none;stroke:var(--accent);stroke-width:4}
+.w{fill:none;stroke-width:4;stroke-linecap:round}
+.w.pw{stroke:#d23c2c}.w.gn{stroke:#2b2f37}.w.gps{stroke:#2f7fd1}.w.dht{stroke:#e39b16}.w.mpu{stroke:#2fa36b}
+.w.bad{stroke-dasharray:3 8}
+.whit{fill:none;stroke:transparent;stroke-width:14}
+.wiring .whit{cursor:pointer}
+.lead{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-dasharray:4 4}
+.tip{fill:var(--ink);stroke:var(--surface);stroke-width:2}
+.co rect{fill:var(--surface);stroke:var(--ink);stroke-width:1}
+.co text{font-size:12px;font-weight:700;fill:var(--fg)}
+.strip{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 10px}
+.sc{flex:0 0 205px;scroll-snap-align:start;display:grid;grid-template-columns:48px minmax(0,1fr) 18px;gap:10px;align-items:center;text-align:left;background:var(--surface);border:1.5px solid var(--line);border-radius:6px;padding:10px;cursor:pointer;font:inherit;color:inherit;min-height:72px}
+.sc[aria-current]{border-color:var(--accent)}
+.sc:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sc svg{width:48px;height:48px;border-radius:6px;background:var(--bg)}
+.sc small{font-family:var(--f-mono);font-size:11.5px;color:var(--muted);display:block;line-height:1.3}
+.sc b{font-family:var(--f-display);font-size:14.5px;line-height:1.3;display:block}
+.sc .ck{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line);align-self:start;display:grid;place-content:center;font-size:11px;color:#fff;line-height:1}
+.sc.done .ck{background:var(--ok);border-color:var(--ok)}
+.sc.done .ck::after{content:"✓"}
+.prog{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center}
+.prog b{font-family:var(--f-mono)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{font:700 14px var(--f-body);background:none;border:0;border-bottom:2.5px solid transparent;padding:8px 12px;min-height:44px;color:var(--muted);cursor:pointer;white-space:nowrap}
+.tabs button[aria-selected="true"]{color:var(--fg);border-color:var(--accent)}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btn{font:700 14px var(--f-body);min-height:44px;padding:0 16px;border-radius:4px;border:1.5px solid var(--ink);background:var(--surface);color:var(--ink);cursor:pointer}
+.btn.pri{background:var(--ink);color:var(--surface)}
+.btn:focus-visible,.tabs button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.navrow{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:14px}
+.navrow .btn:only-child{margin-left:auto}
+.choice{display:grid;gap:8px}
+.opt{border:1px solid var(--line);border-radius:6px;padding:12px 14px;background:var(--bg);display:grid;gap:8px}
+.note{font-size:13.5px;background:var(--bg);border-left:3px solid var(--ink);padding:8px 12px;border-radius:0 4px 4px 0}
+.two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px}
+@media (max-width:720px){.two{grid-template-columns:minmax(0,1fr)}}
+.fig{position:relative;min-width:0}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig.track{height:280px}.fig.spark{height:120px}
+.ax{font-family:var(--f-mono);font-size:11px;fill:var(--muted)}
+fieldset{border:0;margin:0;padding:0;display:grid;gap:6px;min-width:0}
+fieldset:disabled{opacity:.5}
+legend{font-size:12.5px;color:var(--muted);padding:0}
+.sl{display:grid;grid-template-columns:100px minmax(0,1fr) 64px;align-items:center;gap:10px;font-size:13.5px}
+.sl input{width:100%;height:32px;accent-color:var(--accent)}
+.sl output{font-family:var(--f-mono);text-align:right;white-space:nowrap}
+.nmea{font-family:var(--f-mono);font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:8px 10px;overflow-wrap:anywhere}
+.axes{display:grid;gap:6px}
+.axrow{display:grid;grid-template-columns:24px minmax(0,1fr) 80px;gap:10px;align-items:center;font-family:var(--f-mono);font-size:12.5px}
+.axrow output{text-align:right;white-space:nowrap}
+.trk{position:relative;height:10px;background:var(--idle-bg);border-radius:2px}
+.trk::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;border-left:1px solid var(--muted)}
+.trk i{position:absolute;top:0;bottom:0;background:var(--ink);border-radius:2px}
+.box3d{height:200px;display:grid;place-items:center;perspective:700px;background:var(--bg);border-radius:4px;overflow:hidden}
+.pcb{width:170px;height:110px;border-radius:6px;background:#2a5cab;position:relative;transform-style:preserve-3d;box-shadow:0 18px 30px -12px rgba(0,0,0,.45)}
+.pcb .ic{position:absolute;left:61px;top:31px;width:48px;height:48px;border-radius:3px;background:#111;color:#ddd;font:500 9px/48px var(--f-mono);text-align:center}
+.pcb span{position:absolute;font:500 11px var(--f-mono);color:#fff}
+pre{margin:0}
+pre.code{font-family:var(--f-mono);font-size:12.5px;line-height:1.55;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:14px;overflow:auto;max-height:380px}
+pre.log{font-family:var(--f-mono);font-size:12px;background:#0f1320;color:#cfe3c8;border-radius:6px;padding:12px;height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.t{border-bottom:1px dotted var(--muted)}
+.q{position:relative;display:inline-grid;place-content:center;width:18px;height:18px;margin-left:3px;padding:0;border-radius:50%;border:1px solid var(--ink);background:var(--surface);color:var(--ink);font:700 11px/1 var(--f-mono);cursor:pointer;vertical-align:2px}
+.q::after{content:"";position:absolute;inset:-12px}
+.q[aria-expanded="true"],button.q:hover{background:var(--ink);color:var(--surface)}
+.q:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#pop{position:absolute;z-index:20;width:min(340px,calc(100vw - 24px));background:var(--surface);color:var(--fg);border:1.5px solid var(--ink);border-radius:6px;padding:14px 16px;box-shadow:0 14px 34px -12px rgba(0,0,0,.4);display:grid;gap:8px;font:14px/1.6 var(--f-body)}
+#pop .x{border:0;background:none;color:var(--muted);font-size:20px;line-height:1;min-width:32px;min-height:32px;cursor:pointer}
+.lk{border:0;background:none;padding:0;font:inherit;font-size:13px;color:var(--ink);text-decoration:underline;cursor:pointer;justify-self:start}
+.gl{display:grid;grid-template-columns:minmax(140px,210px) minmax(0,1fr);gap:12px 18px;margin:0}
+.gl dt{font-family:var(--f-display);font-weight:700;scroll-margin-top:80px;border-radius:3px}
+.gl dd{margin:0;font-size:14px}
+.gl dd span{display:block;font-size:12.5px;margin-top:2px}
+.gl .flash{background:var(--warn-bg)}
+@media (max-width:600px){.gl{grid-template-columns:minmax(0,1fr);gap:2px}.gl dd{margin-bottom:12px}}
+@media (prefers-reduced-motion:no-preference){
+  .running .w.data{stroke-dasharray:10 6;animation:flow .7s linear infinite}
+  @keyframes flow{to{stroke-dashoffset:-16}}
+  .pcb{transition:transform .45s ease-out}
+}
+@media (max-width:520px){.sl{grid-template-columns:84px minmax(0,1fr) 56px}.sc{flex-basis:180px}}
+</style>
+</head><body>
+<div class="wrap">
+
+<header class="slip">
+  <div class="main">
+    <div class="eyebrow">IoT lab · ESP32 · NEO-6M · DHT22 · MPU6050</div>
+    <h1>Build an ESP32 sensor node, step by step</h1>
+    <p class="muted">Meet each module, wire it on the bench, upload the <span class="t" data-t="sketch">sketch</span> and watch position, climate and motion stream in. Everything runs in a simulator; step 6 can also read a real board over USB.</p>
+    <div class="meta">
+      <span>Step <b class="mono" id="mStep">1 of 7</b></span>
+      <span>Board <b id="mBoard">not programmed</b></span>
+      <span>Frames <b class="mono" id="mFrames">0</b></span>
+    </div>
+  </div>
+  <div class="stamp" aria-hidden="true"><div class="ring"><span>LAB</span><b id="stDone">0/7</b><span>done</span></div></div>
+</header>
+
+<div class="lab">
+  <div class="stagebox" id="stagebox">
+    <svg id="stage" viewBox="0 0 900 430" role="group" aria-label="Workbench: ESP32 board with NEO-6M GPS, DHT22 and MPU6050 modules on a perfboard">
+      <defs>
+        <pattern id="holes" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="7" cy="7" r="1.6" fill="#b49a6a"/></pattern>
+        <filter id="sh" x="-10%" y="-10%" width="130%" height="140%"><feDropShadow dx="0" dy="5" stdDeviation="4" flood-opacity=".28"/></filter>
+      </defs>
+      <rect x="30" y="14" width="840" height="404" rx="10" fill="#e8d7b0"/><rect x="30" y="14" width="840" height="404" rx="10" fill="url(#holes)"/>
+      <!-- ESP32 DevKit -->
+      <rect x="140" y="56" width="170" height="340" rx="6" fill="#1c2330" filter="url(#sh)"/>
+      <path d="M160 66 h70 v8 h-62 v8 h62 v8 h-70" fill="none" stroke="#c9a64a" stroke-width="2"/>
+      <rect x="158" y="98" width="92" height="96" rx="3" fill="#c5cad3"/>
+      <text x="204" y="144" text-anchor="middle" font-size="9.5" fill="#3a404b">ESP-WROOM-32</text>
+      <text x="204" y="250" text-anchor="middle" font-size="12" fill="#9aa3b4">ESP32 DevKit</text>
+      <rect x="166" y="368" width="18" height="12" rx="2" fill="#d6d9de"/><text x="175" y="392" text-anchor="middle" font-size="8" fill="#e8ebf1">EN</text>
+      <rect x="264" y="368" width="18" height="12" rx="2" fill="#d6d9de"/><text x="273" y="392" text-anchor="middle" font-size="8" fill="#e8ebf1">BOOT</text>
+      <rect x="205" y="380" width="40" height="22" rx="3" fill="#b8bec8"/>
+      <!-- NEO-6M -->
+      <rect x="560" y="34" width="240" height="118" rx="6" fill="#1f4f8a" filter="url(#sh)"/>
+      <rect x="625" y="62" width="58" height="58" rx="3" fill="#c5cad3"/><text x="654" y="95" text-anchor="middle" font-size="9.5" fill="#3a404b">NEO-6M</text>
+      <rect x="708" y="46" width="80" height="80" rx="4" fill="#d7b65a"/><rect x="726" y="64" width="44" height="44" rx="2" fill="#efe3b0"/><circle cx="756" cy="78" r="3.5" fill="#a88a2e"/>
+      <text x="654" y="142" text-anchor="middle" font-size="10" fill="#cfe0f5">GY-NEO6MV2</text>
+      <!-- DHT22 -->
+      <rect x="580" y="180" width="200" height="100" rx="6" fill="#2b2f36" filter="url(#sh)"/>
+      <rect x="680" y="172" width="90" height="116" rx="6" fill="#f2f2ee" stroke="#cfcfc8"/>
+      <g fill="#d6d6cf"><rect x="692" y="186" width="66" height="6" rx="3"/><rect x="692" y="200" width="66" height="6" rx="3"/><rect x="692" y="214" width="66" height="6" rx="3"/><rect x="692" y="228" width="66" height="6" rx="3"/><rect x="692" y="242" width="66" height="6" rx="3"/><rect x="692" y="256" width="66" height="6" rx="3"/><rect x="692" y="270" width="66" height="6" rx="3"/></g>
+      <text x="640" y="274" text-anchor="middle" font-size="10" fill="#b8bec8">DHT22</text>
+      <!-- MPU6050 -->
+      <rect x="580" y="304" width="200" height="100" rx="6" fill="#2a5cab" filter="url(#sh)"/>
+      <rect x="690" y="330" width="42" height="42" rx="2" fill="#111"/><text x="711" y="354" text-anchor="middle" font-size="8" fill="#ddd">MPU</text>
+      <path d="M745 372 h22 m-5 -4 l5 4 -5 4 M745 372 v-22 m-4 5 l4 -5 4 5" fill="none" stroke="#fff" stroke-width="1.5"/>
+      <text x="772" y="376" font-size="9" fill="#fff">X</text><text x="741" y="345" font-size="9" fill="#fff">Y</text>
+      <text x="711" y="396" text-anchor="middle" font-size="10" fill="#d6e2f7">GY-521</text>
+      <g id="gWires"></g><g id="gPins"></g><g id="gCall"></g>
+    </svg>
+  </div>
+
+  <nav aria-label="Steps"><div class="strip" id="strip"></div></nav>
+
+  <div class="prog card" style="padding:12px 16px">
+    <div style="display:grid;gap:6px"><span class="eyebrow">Progress</span><div class="bar" id="bar"></div>
+      <div class="legend"><span><i style="background:var(--ok)"></i>Done</span><span><i style="border:2px solid var(--ink)"></i>Current</span><span><i style="background:var(--idle-bg);border:1px solid var(--line)"></i>To do</span></div></div>
+    <b id="progN">0/7</b>
+  </div>
+
+  <main class="card" id="content">
+
+  <!-- 1 ESP32 -->
+  <article class="step" data-step="esp">
+    <h2><span class="no">01</span>Meet the ESP32</h2>
+    <div class="tabs" role="tablist"><button role="tab" data-tab="o" aria-selected="true">Overview</button><button role="tab" data-tab="p" aria-selected="false">Pins</button><button role="tab" data-tab="s" aria-selected="false">Specs</button></div>
+    <div data-panel="o" style="display:grid;gap:10px">
+      <p>The <span class="t" data-t="esp32">ESP32</span> is the brain of the node: a <span class="t" data-t="dualcore">dual-core</span> 240 MHz <span class="t" data-t="mcu">microcontroller</span> with <span class="t" data-t="wifi">Wi-Fi</span> and <span class="t" data-t="ble">Bluetooth</span> built in. Here it reads the three sensors, packs the readings into one <span class="t" data-t="json">JSON</span> line and sends it over USB every 500 ms.</p>
+      <p>Its <span class="t" data-t="logic">logic level</span> is 3.3 V and the pins are not 5 V tolerant. Power every module from <code>3V3</code> and never feed a 5 V signal into a <span class="t" data-t="gpio">GPIO</span>.</p>
+      <p class="muted small">Hover a pin on the bench (or tap it on a phone) to see its name and job.</p>
+    </div>
+    <div data-panel="p" hidden>
+      <div class="tbl"><table><thead><tr><th>Board label</th><th>GPIO</th><th>Used for</th></tr></thead><tbody>
+        <tr><td class="n">D21</td><td class="n">21</td><td><span class="t" data-t="i2c">I²C</span> SDA, MPU6050 data</td></tr>
+        <tr><td class="n">D22</td><td class="n">22</td><td>I²C SCL, MPU6050 clock</td></tr>
+        <tr><td class="n">RX2</td><td class="n">16</td><td><span class="t" data-t="uart">UART2</span> receive, from GPS TX</td></tr>
+        <tr><td class="n">TX2</td><td class="n">17</td><td>UART2 transmit, to GPS RX</td></tr>
+        <tr><td class="n">D4</td><td class="n">4</td><td>DHT22 data line</td></tr>
+        <tr><td class="n">3V3 · GND</td><td class="n">–</td><td>Power and common ground for all modules</td></tr>
+      </tbody></table></div>
+      <p class="muted small">The board prints D16 or RX2; the code says 16. They are the same pin.</p>
+    </div>
+    <div data-panel="s" hidden><div class="summary">
+      <div class="kv"><span class="k">CPU</span><span class="v"><span class="t" data-t="xtensa">Xtensa LX6</span>, 2 cores, 240 MHz</span></div><div class="kv"><span class="k">Module</span><span class="v"><span class="t" data-t="wroom">ESP-WROOM-32</span></span></div>
+      <div class="kv"><span class="k">Memory</span><span class="v">520 KB <span class="t" data-t="sram">SRAM</span> · 4 MB <span class="t" data-t="flash">flash</span></span></div>
+      <div class="kv"><span class="k">Radio</span><span class="v">Wi-Fi b/g/n · BT 4.2 + <span class="t" data-t="ble">BLE</span></span></div>
+      <div class="kv"><span class="k">Interfaces</span><span class="v">3× UART · 2× I²C · 3× <span class="t" data-t="spi">SPI</span></span></div>
+      <div class="kv"><span class="k">Logic level</span><span class="v">3.3 V, not 5 V tolerant</span></div>
+      <div class="kv"><span class="k">USB bridge</span><span class="v"><span class="t" data-t="usbbridge">CP2102 or CH340</span></span></div>
+    </div></div>
+  </article>
+
+  <!-- 2 GPS -->
+  <article class="step" data-step="gps" hidden>
+    <h2><span class="no">02</span>NEO-6M GPS module</h2>
+    <div class="tabs" role="tablist"><button role="tab" data-tab="o" aria-selected="true">Overview</button><button role="tab" data-tab="p" aria-selected="false">Pins</button><button role="tab" data-tab="s" aria-selected="false">Specs</button></div>
+    <div data-panel="o" style="display:grid;gap:10px">
+      <p>The <span class="t" data-t="ublox">u-blox NEO-6M</span> listens to <span class="t" data-t="gps">GPS</span> satellites and reports its position as <span class="t" data-t="nmea">NMEA</span> text sentences over <span class="t" data-t="uart">UART</span>, at 9600 <span class="t" data-t="baud">baud</span>, once per second.</p>
+      <p>Its <span class="t" data-t="patch">patch antenna</span> needs a view of the sky; indoors it may never get a <span class="t" data-t="fix">fix</span>. The first fix after power-up (<span class="t" data-t="ttff">cold start</span>) takes about 30 s. The coin cell on the board keeps the <span class="t" data-t="almanac">almanac</span>, so the next start is much faster. The board LED blinks once per second when it has a fix.</p>
+      <div class="nmea">$GPGGA,060829.00,0610.5174,S,10649.6372,E,1,09,1.2,7.7,M,0.0,M,,*44</div>
+      <p class="muted small"><span class="t" data-t="gga">GGA</span> fields: <span class="t" data-t="utc">UTC</span> time · latitude ddmm.mmmm · longitude dddmm.mmmm · fix quality · satellites · <span class="t" data-t="hdop">HDOP</span> · altitude · <span class="t" data-t="checksum">checksum</span> (XOR of the characters between $ and *).</p>
+    </div>
+    <div data-panel="p" hidden><div class="tbl"><table><thead><tr><th>Module pin</th><th>Goes to</th><th>Job</th></tr></thead><tbody>
+      <tr><td class="n">VCC</td><td class="n">3V3</td><td>3–5 V in; the board has a <span class="t" data-t="regulator">regulator</span></td></tr>
+      <tr><td class="n">GND</td><td class="n">GND</td><td>Common ground</td></tr>
+      <tr><td class="n">TX</td><td class="n">RX2 (GPIO16)</td><td>NMEA out: transmit goes to receive</td></tr>
+      <tr><td class="n">RX</td><td class="n">TX2 (GPIO17)</td><td>Configuration in; optional for this sketch</td></tr>
+    </tbody></table></div></div>
+    <div data-panel="s" hidden><div class="summary">
+      <div class="kv"><span class="k">Channels</span><span class="v">50</span></div>
+      <div class="kv"><span class="k">Update rate</span><span class="v">1 Hz (up to 5 Hz)</span></div>
+      <div class="kv"><span class="k">Accuracy</span><span class="v">2.5 m <span class="t" data-t="cep">CEP</span></span></div>
+      <div class="kv"><span class="k"><span class="t" data-t="ttff">Time to first fix</span></span><span class="v">Cold 27 s · hot 1 s</span></div>
+      <div class="kv"><span class="k">Supply</span><span class="v">3.3–5 V, about 45 mA</span></div>
+      <div class="kv"><span class="k">Output</span><span class="v">NMEA 0183, 9600 <span class="t" data-t="n81">8N1</span></span></div>
+    </div></div>
+  </article>
+
+  <!-- 3 DHT22 -->
+  <article class="step" data-step="dht" hidden>
+    <h2><span class="no">03</span>DHT22 temperature and humidity</h2>
+    <div class="tabs" role="tablist"><button role="tab" data-tab="o" aria-selected="true">Overview</button><button role="tab" data-tab="p" aria-selected="false">Pins</button><button role="tab" data-tab="s" aria-selected="false">Specs</button></div>
+    <div data-panel="o" style="display:grid;gap:10px">
+      <p>The <span class="t" data-t="dht22">DHT22 (AM2302)</span> measures temperature with a <span class="t" data-t="thermistor">thermistor</span> and humidity with a <span class="t" data-t="capacitive">capacitive sensor</span>, and sends both down one data wire.</p>
+      <p>It uses its own <span class="t" data-t="dhtproto">single-wire timing protocol</span>, not <span class="t" data-t="onewire">Dallas 1-Wire</span>. It needs 2 s between reads; reading faster returns the old value or fails. A failed read gives <span class="t" data-t="nan">NaN</span>, which the sketch sends as <span class="t" data-t="null"><code>null</code></span>.</p>
+      <p>Keep the white grille in free air, away from the ESP32 and the GPS: both run warm and will bias the reading.</p>
+    </div>
+    <div data-panel="p" hidden><div class="tbl"><table><thead><tr><th>Module pin</th><th>Goes to</th><th>Job</th></tr></thead><tbody>
+      <tr><td class="n">VCC (+)</td><td class="n">3V3</td><td>3.3–6 V in</td></tr>
+      <tr><td class="n">DATA (out)</td><td class="n">D4 (GPIO4)</td><td>Data line; needs a 10 kΩ <span class="t" data-t="pullup">pull-up</span>, built into most 3-pin modules</td></tr>
+      <tr><td class="n">GND (−)</td><td class="n">GND</td><td>Common ground</td></tr>
+    </tbody></table></div></div>
+    <div data-panel="s" hidden><div class="summary">
+      <div class="kv"><span class="k">Temperature</span><span class="v">−40 to 80 °C, ±0.5 °C</span></div>
+      <div class="kv"><span class="k">Humidity</span><span class="v">0–100 % <span class="t" data-t="rh">RH</span>, ±2–5 %</span></div>
+      <div class="kv"><span class="k">Sample rate</span><span class="v">0.5 Hz (every 2 s)</span></div>
+      <div class="kv"><span class="k">Resolution</span><span class="v">0.1 °C · 0.1 % RH</span></div>
+      <div class="kv"><span class="k">Supply</span><span class="v">3.3–6 V, 1.5 mA reading</span></div>
+    </div></div>
+  </article>
+
+  <!-- 4 MPU6050 -->
+  <article class="step" data-step="mpu" hidden>
+    <h2><span class="no">04</span>MPU6050 accelerometer and gyroscope</h2>
+    <div class="tabs" role="tablist"><button role="tab" data-tab="o" aria-selected="true">Overview</button><button role="tab" data-tab="p" aria-selected="false">Pins</button><button role="tab" data-tab="s" aria-selected="false">Specs</button></div>
+    <div data-panel="o" style="display:grid;gap:10px">
+      <p>The <span class="t" data-t="mpu6050">MPU6050</span> puts a 3-axis <span class="t" data-t="accel">accelerometer</span> and a 3-axis <span class="t" data-t="gyro">gyroscope</span> on one chip, read over I²C at <span class="t" data-t="i2caddr">address</span> <code>0x68</code>.</p>
+      <p>At rest the accelerometer sees only gravity, so its direction gives <span class="t" data-t="pitchroll">pitch and roll</span>. The gyroscope measures turn rate. Every chip has a small <span class="t" data-t="bias">gyro bias</span>, so the sketch averages 200 samples at boot, while the board is still, and subtracts it.</p>
+      <p>Pull <code>AD0</code> high to move it to <code>0x69</code> when you need two on one bus.</p>
+    </div>
+    <div data-panel="p" hidden><div class="tbl"><table><thead><tr><th>Module pin</th><th>Goes to</th><th>Job</th></tr></thead><tbody>
+      <tr><td class="n">VCC</td><td class="n">3V3</td><td>The GY-521 board has a regulator and I²C pull-ups</td></tr>
+      <tr><td class="n">GND</td><td class="n">GND</td><td>Common ground</td></tr>
+      <tr><td class="n">SCL</td><td class="n">D22 (GPIO22)</td><td>I²C clock</td></tr>
+      <tr><td class="n">SDA</td><td class="n">D21 (GPIO21)</td><td>I²C data</td></tr>
+      <tr><td class="n">AD0 · INT</td><td class="n">open</td><td>Address 0x68 · interrupt not used</td></tr>
+    </tbody></table></div></div>
+    <div data-panel="s" hidden><div class="summary">
+      <div class="kv"><span class="k">Accelerometer</span><span class="v">±2 / 4 / 8 / 16 <span class="t" data-t="g">g</span> (sketch: ±4 g)</span></div>
+      <div class="kv"><span class="k">Gyroscope</span><span class="v">±250 … 2000 <span class="t" data-t="dps">°/s</span> (sketch: ±500)</span></div>
+      <div class="kv"><span class="k"><span class="t" data-t="adc">ADC</span></span><span class="v">16-bit per axis</span></div>
+      <div class="kv"><span class="k">Bus</span><span class="v">I²C up to 400 kHz</span></div>
+      <div class="kv"><span class="k">Supply</span><span class="v">3.3 V (3–5 V on GY-521)</span></div><div class="kv"><span class="k">Extras</span><span class="v">Temperature sensor · <span class="t" data-t="dmp">DMP</span></span></div>
+    </div></div>
+  </article>
+
+  <!-- 5 Wiring -->
+  <article class="step" data-step="wiring" hidden>
+    <h2><span class="no">05</span>Wire it up</h2>
+    <p>Choose how to wire:</p>
+    <div class="choice">
+      <div class="opt"><h3>By hand</h3><p class="small">Click a pin on a module, then the pin it goes to on the ESP32 (either order works). Click a wire to remove it. Several wires may share 3V3 and GND: on a real bench they meet on the <span class="t" data-t="rail">breadboard rail</span>. Every module needs <span class="t" data-t="vcc">VCC</span> and a shared <span class="t" data-t="gnd">GND</span>; swapping the two makes a <span class="t" data-t="short">short circuit</span>, which can <span class="t" data-t="brownout">brown out</span> the ESP32.</p></div>
+      <div class="opt"><h3>Automatic, one wire at a time</h3><p class="small">Each click connects one wire and explains why.</p>
+        <div class="btns"><button type="button" class="btn pri" id="bNextWire">Connect next wire (0/11)</button><button type="button" class="btn" id="bAllWires">Connect all</button><button type="button" class="btn" id="bNoWires">Remove all</button></div>
+        <div class="note" id="wireNote">Power and ground go first, then the data lines.</div>
+      </div>
+    </div>
+    <div class="risks" id="alerts"></div>
+    <div class="tbl"><table><thead><tr><th>Module pin</th><th>ESP32 pin</th><th>Line</th><th>Status</th></tr></thead><tbody id="wireRows"></tbody></table></div>
+  </article>
+
+  <!-- 6 Program -->
+  <article class="step" data-step="program" hidden>
+    <h2><span class="no">06</span>Upload the program</h2>
+    <p>Plug the ESP32 into the laptop over USB, upload the <span class="t" data-t="sketch">sketch</span>, then watch the <span class="t" data-t="serialmon">serial monitor</span> at 115200 baud.</p>
+    <ol class="next">
+      <li><p>In the <span class="t" data-t="ide">Arduino IDE</span>, install the <span class="t" data-t="espcore">ESP32 board package</span> and the libraries <b><span class="t" data-t="tinygps">TinyGPSPlus</span></b>, <b><span class="t" data-t="dhtlib">DHT sensor library</span></b>, <b><span class="t" data-t="mpulib">Adafruit MPU6050</span></b> and <b><span class="t" data-t="unified">Adafruit Unified Sensor</span></b>.</p></li>
+      <li><p>Press <b>Upload</b>. The uploader puts the board into <span class="t" data-t="boot">download mode</span> through the USB bridge’s <span class="t" data-t="rts">RTS line</span>; <b>Reset</b> does what the <span class="t" data-t="en">EN button</span> does. Keep the board still for one second after it boots: that is when it measures the gyro bias.</p></li>
+      <li><p>Read the serial monitor. Every line is one frame; a sensor that does not answer sends <code>null</code>.</p></li>
+    </ol>
+    <div class="btns" style="justify-content:space-between;align-items:center"><h3>Sketch · <code>esp32_iot_node.ino</code></h3><button type="button" class="btn" id="bCopy">Copy sketch</button></div>
+    <pre class="code"><code id="sketch"></code></pre>
+    <div class="btns"><button type="button" class="btn pri" id="bUpload">Upload</button><button type="button" class="btn" id="bReset">Reset (EN button)</button><button type="button" class="btn" id="bOff">Power off</button></div>
+    <div class="risk r-warn" id="progWarn" hidden><div><h3>Wiring not right yet</h3><p class="small">The program still uploads, but the broken sensors send <code>null</code>. Watch the serial monitor, then fix the wiring in step 5 and press Reset.</p></div></div>
+    <h3>Serial monitor</h3>
+    <pre class="log" id="log" aria-live="off"></pre>
+    <div class="opt"><h3>Use a real board instead</h3>
+      <p class="small">Flash the sketch from the Arduino IDE, close its Serial Monitor (only one program can hold the port), then connect here with <span class="t" data-t="webserial">Web Serial</span> from desktop Chrome or Edge. If this frame blocks Web Serial, save the page as an .html file and open it from disk.</p>
+      <div class="btns"><button type="button" class="btn" id="bConn">Connect ESP32 (USB)</button></div>
+    </div>
+  </article>
+
+  <!-- 7 Monitor -->
+  <article class="step" data-step="monitor" hidden>
+    <h2><span class="no">07</span>Live monitor</h2>
+    <div class="risk r-warn" id="notReady"><div><h3>The board is not running yet</h3><p class="small">Upload the program in step 6 with the wiring from step 5, or let the lab set everything up.</p>
+      <div class="btns" style="margin-top:6px"><button type="button" class="btn pri" id="bAuto">Set up and run automatically</button></div></div></div>
+    <div class="summary">
+      <div class="kv"><span class="k">Position · NEO-6M</span><span class="v" id="gPos">—</span><span class="chip c-idle" id="gFix">no data</span></div>
+      <div class="kv"><span class="k">Climate · DHT22</span><span class="v" id="gClim">—</span><span class="chip c-idle" id="gHeat">no data</span></div>
+      <div class="kv"><span class="k">Tilt · MPU6050</span><span class="v" id="gTilt">—</span><span class="chip c-idle" id="gTiltC">no data</span></div>
+    </div>
+    <div class="tabs" role="tablist"><button role="tab" data-tab="g" aria-selected="true">GPS</button><button role="tab" data-tab="c" aria-selected="false">Climate</button><button role="tab" data-tab="m" aria-selected="false">Motion</button><button role="tab" data-tab="e" aria-selected="false">Events</button></div>
+    <div data-panel="g" class="two">
+      <div style="display:grid;gap:8px"><div class="fig track"><svg id="track"></svg></div><p class="muted small">Track in metres from the first fix. No basemap: the page cannot load map tiles.</p></div>
+      <div style="display:grid;gap:10px;align-content:start">
+        <div class="summary" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <div class="kv"><span class="k">Latitude</span><span class="v mono" id="gLat">—</span></div>
+          <div class="kv"><span class="k">Longitude</span><span class="v mono" id="gLon">—</span></div>
+          <div class="kv"><span class="k">Satellites</span><span class="v mono" id="gSat">0</span></div>
+          <div class="kv"><span class="k">Speed · altitude</span><span class="v mono" id="gSpd">—</span></div>
+        </div>
+        <div><div class="muted" style="font-size:12.5px"><span class="t" data-t="gga">GGA</span> sentence for this fix (rebuilt from the frame)</div><div class="nmea" id="gNmea">—</div></div>
+        <div class="btns"><button type="button" class="btn simb" id="bCold">Cold start</button><button type="button" class="btn" id="bClr">Clear track</button></div>
+      </div>
+    </div>
+    <div data-panel="c" class="two" hidden>
+      <div style="display:grid;gap:8px">
+        <h3>Temperature <span class="mono muted" id="dT">—</span></h3><div class="fig spark"><svg id="spT"></svg></div>
+        <h3><span class="t" data-t="rh">Relative humidity</span> <span class="mono muted" id="dH">—</span></h3><div class="fig spark"><svg id="spH"></svg></div>
+      </div>
+      <div style="display:grid;gap:10px;align-content:start">
+        <div class="kv"><span class="k"><span class="t" data-t="heatindex">Heat index</span> (NOAA)</span><span class="v" id="dHI">—</span><span class="chip c-idle" id="dHIc">—</span></div>
+        <fieldset class="simset"><legend>Simulated room</legend>
+          <label class="sl">Temperature<input type="range" id="inT" min="-10" max="50" step="0.5" value="29"><output id="oT"></output></label>
+          <label class="sl">Humidity<input type="range" id="inH" min="5" max="100" step="1" value="70"><output id="oH"></output></label>
+        </fieldset>
+      </div>
+    </div>
+    <div data-panel="m" class="two" hidden>
+      <div style="display:grid;gap:10px;align-content:start">
+        <div class="box3d"><div class="pcb" id="pcb"><span style="right:10px;top:8px">X →</span><span style="left:10px;bottom:6px">↑ Y</span><span class="ic">MPU-6050</span></div></div>
+        <div class="summary" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <div class="kv"><span class="k">Pitch</span><span class="v mono" id="mP">—</span></div>
+          <div class="kv"><span class="k">Roll</span><span class="v mono" id="mR">—</span></div>
+        </div>
+      </div>
+      <div style="display:grid;gap:10px;align-content:start">
+        <h3><span class="t" data-t="accel">Accelerometer</span> (<span class="t" data-t="g">g</span>)</h3><div class="axes" id="acc"></div>
+        <h3><span class="t" data-t="gyro">Gyroscope</span> (<span class="t" data-t="dps">°/s</span>)</h3><div class="axes" id="gyr"></div>
+        <fieldset class="simset"><legend>Tilt the simulated board</legend>
+          <label class="sl">Pitch<input type="range" id="inP" min="-80" max="80" step="1" value="0"><output id="oP"></output></label>
+          <label class="sl">Roll<input type="range" id="inR" min="-80" max="80" step="1" value="0"><output id="oR"></output></label>
+        </fieldset>
+        <div class="btns"><button type="button" class="btn simb" id="bShake">Shake</button><button type="button" class="btn" id="bZero">Zero tilt here</button><button type="button" class="btn" id="bUnzero">Reset zero</button></div>
+      </div>
+    </div>
+    <div data-panel="e" hidden style="display:grid;gap:10px">
+      <p class="muted small">Fix changes, heat-index bands, tilt over 30° and board events, newest first.</p>
+      <ol class="tl" id="events"></ol>
+    </div>
+  </article>
+
+  <div class="navrow"><button type="button" class="btn" id="bPrev">← Previous</button><button type="button" class="btn pri" id="bNext">Next</button></div>
+  </main>
+</div>
+
+<section aria-labelledby="s-gl">
+  <h2 id="s-gl"><span class="no">A–Z</span>Glossary and references</h2>
+  <p class="muted">Every term marked with a <span class="q" aria-hidden="true" style="cursor:default">?</span> in the lab, with a short explanation and where to read more.</p>
+  <div class="card"><dl class="gl" id="gloss"></dl></div>
+</section>
+
+<p class="foot">Frame format: <code>{"fix","sats","lat","lon","alt","spd","t","h","ax","ay","az","gx","gy","gz"}</code>, acceleration in m/s² and gyro in <span class="t" data-t="dps">rad/s</span> as the Adafruit library reports. Pitch and roll come from the accelerometer only, so they read wrong while the board accelerates. Simulated location starts at Monas, Jakarta. Wiring and finished steps are remembered in this browser. <button type="button" class="btn" id="bRestart" style="min-height:32px;padding:0 10px;font-size:12.5px;margin-left:6px">Restart the lab</button></p>
+</div>
+
+<script type="text/plain" id="sketchSrc">// ESP32 + NEO-6M + DHT22 + MPU6050 -> one JSON line every 500 ms at 115200 baud
+#include <TinyGPSPlus.h>
+#include <DHT.h>
+#include <Wire.h>
+#include <Adafruit_MPU6050.h>
+
+#define DHT_PIN 4
+#define GPS_RX 16   // ESP32 RX2 <- NEO-6M TX
+#define GPS_TX 17   // ESP32 TX2 -> NEO-6M RX
+
+TinyGPSPlus gps;
+DHT dht(DHT_PIN, DHT22);
+Adafruit_MPU6050 mpu;
+bool mpuOk = false;
+float gbx = 0, gby = 0, gbz = 0;   // gyro bias, measured at boot
+float tC = NAN, rh = NAN;
+uint32_t lastDht = 0, lastTx = 0;
+
+void put(const char* k, double v, int digits, bool ok) {
+  Serial.print('"'); Serial.print(k); Serial.print("\":");
+  if (ok && !isnan(v)) Serial.print(v, digits); else Serial.print("null");
+}
+
+void setup() {
+  Serial.begin(115200);
+  Serial2.begin(9600, SERIAL_8N1, GPS_RX, GPS_TX);  // NEO-6M default
+  dht.begin();
+  Wire.begin(21, 22);
+  mpuOk = mpu.begin(0x68);
+  if (mpuOk) {
+    mpu.setAccelerometerRange(MPU6050_RANGE_4_G);
+    mpu.setGyroRange(MPU6050_RANGE_500_DEG);
+    mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+    sensors_event_t a, g, temp;
+    for (int i = 0; i < 200; i++) {               // keep the board still
+      mpu.getEvent(&a, &g, &temp);
+      gbx += g.gyro.x; gby += g.gyro.y; gbz += g.gyro.z;
+      delay(5);
+    }
+    gbx /= 200; gby /= 200; gbz /= 200;
+  } else {
+    Serial.println("# MPU6050 not found at 0x68");
+  }
+}
+
+void loop() {
+  while (Serial2.available()) gps.encode(Serial2.read());
+
+  uint32_t now = millis();
+  if (now - lastDht >= 2000) {                     // DHT22: at most every 2 s
+    lastDht = now;
+    tC = dht.readTemperature();
+    rh = dht.readHumidity();
+  }
+  if (now - lastTx < 500) return;
+  lastTx = now;
+
+  sensors_event_t a, g, temp;
+  if (mpuOk) mpu.getEvent(&a, &g, &temp);
+  bool fix = gps.location.isValid() && gps.location.age() < 2000;
+
+  Serial.print("{\"fix\":"); Serial.print(fix ? 1 : 0);
+  Serial.print(",\"sats\":"); Serial.print(gps.satellites.isValid() ? gps.satellites.value() : 0);
+  Serial.print(','); put("lat", gps.location.lat(), 6, fix);
+  Serial.print(','); put("lon", gps.location.lng(), 6, fix);
+  Serial.print(','); put("alt", gps.altitude.meters(), 1, fix && gps.altitude.isValid());
+  Serial.print(','); put("spd", gps.speed.kmph(), 1, fix && gps.speed.isValid());
+  Serial.print(','); put("t", tC, 1, true);
+  Serial.print(','); put("h", rh, 1, true);
+  Serial.print(','); put("ax", a.acceleration.x, 3, mpuOk);
+  Serial.print(','); put("ay", a.acceleration.y, 3, mpuOk);
+  Serial.print(','); put("az", a.acceleration.z, 3, mpuOk);
+  Serial.print(','); put("gx", g.gyro.x - gbx, 4, mpuOk);
+  Serial.print(','); put("gy", g.gyro.y - gby, 4, mpuOk);
+  Serial.print(','); put("gz", g.gyro.z - gbz, 4, mpuOk);
+  Serial.println('}');
+}
+</script>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const D2R=Math.PI/180,G=9.80665,HIST=120,KEY='esp32-lab-v1';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const rnd=a=>(Math.random()*2-1)*a;
+
+/* ---------- steps ---------- */
+const STEPS=[['esp','Meet the ESP32'],['gps','NEO-6M GPS'],['dht','DHT22 sensor'],['mpu','MPU6050 sensor'],['wiring','Wire it up'],['program','Upload program'],['monitor','Live monitor']];
+const IDS=STEPS.map(s=>s[0]);
+const ICON={
+  esp:'<rect x="10" y="7" width="28" height="34" rx="3" fill="#1c2330"/><rect x="15" y="14" width="18" height="15" rx="1" fill="#c5cad3"/>',
+  gps:'<rect x="6" y="12" width="36" height="24" rx="3" fill="#1f4f8a"/><rect x="25" y="15" width="14" height="14" rx="1" fill="#d7b65a"/><rect x="11" y="18" width="10" height="10" fill="#c5cad3"/>',
+  dht:'<rect x="15" y="5" width="18" height="38" rx="3" fill="#f2f2ee" stroke="#bbb"/><path d="M19 12h10M19 18h10M19 24h10M19 30h10M19 36h10" stroke="#ccc" stroke-width="3"/>',
+  mpu:'<rect x="6" y="12" width="36" height="24" rx="3" fill="#2a5cab"/><rect x="19" y="18" width="11" height="11" fill="#111"/>',
+  wiring:'<path d="M8 14c14 0 18 20 32 20" stroke="#d23c2c" stroke-width="3.5" fill="none"/><path d="M8 24c14 0 18 0 32 0" stroke="#2f7fd1" stroke-width="3.5" fill="none"/><path d="M8 34c14 0 18-20 32-20" stroke="#2fa36b" stroke-width="3.5" fill="none"/>',
+  program:'<rect x="6" y="9" width="36" height="26" rx="3" fill="#1a2030"/><text x="24" y="27" text-anchor="middle" font-size="12" font-family="monospace" fill="#7fd19c">&lt;/&gt;</text><circle cx="36" cy="37" r="7" fill="#c63a2e"/><path d="M36 41v-7m-3 3 3-3 3 3" stroke="#fff" stroke-width="1.8" fill="none"/>',
+  monitor:'<polyline points="6,34 14,26 21,30 29,16 36,22 42,12" fill="none" stroke="#c63a2e" stroke-width="3" stroke-linejoin="round"/>'};
+$('strip').innerHTML=STEPS.map(([id,t],i)=>`<button type="button" class="sc" data-go="${id}"><svg viewBox="0 0 48 48" aria-hidden="true">${ICON[id]}</svg><span><small>Step ${i+1}</small><b>${t}</b></span><span class="ck" aria-hidden="true"></span></button>`).join('');
+$('bar').innerHTML=IDS.map(()=>'<span></span>').join('');
+
+/* ---------- bench model ---------- */
+const ESP=['D23','D22','TX0','RX0','D21','D19','D18','D5','TX2','RX2','D4','D2','D15','GND','3V3'];
+const ESPT={D23:'GPIO23',D22:'GPIO22 · I²C SCL',TX0:'GPIO1 · USB serial TX',RX0:'GPIO3 · USB serial RX',D21:'GPIO21 · I²C SDA',D19:'GPIO19',D18:'GPIO18',D5:'GPIO5',TX2:'GPIO17 · UART2 TX',RX2:'GPIO16 · UART2 RX',D4:'GPIO4',D2:'GPIO2 · on-board LED',D15:'GPIO15',GND:'ground','3V3':'3.3 V out'};
+const ESPX=300,espY=p=>88+ESP.indexOf(p)*19;
+const MOD={gps:{name:'NEO-6M',x:575,y0:62,dy:22,pins:{VCC:'3–5 V in',RX:'UART in (config)',TX:'UART out (NMEA)',GND:'ground'}},
+  dht:{name:'DHT22',x:595,y0:205,dy:25,pins:{VCC:'3.3–6 V in',DATA:'data out',GND:'ground'}},
+  mpu:{name:'MPU6050',x:595,y0:322,dy:22,pins:{VCC:'3.3 V in',GND:'ground',SCL:'I²C clock',SDA:'I²C data'}}};
+const modPos=k=>{const[m,p]=k.split('.'),M=MOD[m];return[M.x,M.y0+Object.keys(M.pins).indexOf(p)*M.dy]};
+const NEED=[
+  ['gps.VCC','3V3','Power: GPS VCC to 3V3. The GY-NEO6MV2 has its own regulator, so 5V works too; 3V3 keeps every module on one rail.'],
+  ['gps.GND','GND','Ground: every module shares the ESP32 ground, or the signal levels mean nothing.'],
+  ['gps.TX','RX2','GPS TX to RX2 (GPIO16): transmit goes to receive, so NMEA sentences flow into UART2.'],
+  ['gps.RX','TX2','GPS RX to TX2 (GPIO17): only used to send configuration, such as a faster update rate.'],
+  ['dht.VCC','3V3','Power: DHT22 VCC to 3V3. Keep this wire short at 3.3 V.'],
+  ['dht.GND','GND','Ground: DHT22 GND to GND.'],
+  ['dht.DATA','D4','DHT22 DATA to D4: one bidirectional data line, held high by the module’s 10 kΩ pull-up.'],
+  ['mpu.VCC','3V3','Power: MPU6050 VCC to 3V3. The GY-521 board regulates it and adds I²C pull-ups.'],
+  ['mpu.GND','GND','Ground: MPU6050 GND to GND. AD0 stays low, so the address is 0x68.'],
+  ['mpu.SCL','D22','MPU SCL to D22: the ESP32’s default I²C clock, Wire.begin(21, 22).'],
+  ['mpu.SDA','D21','MPU SDA to D21: the default I²C data line. Wiring done.']];
+const EXP=Object.fromEntries(NEED.map(n=>[n[0],n[1]]));
+const EFFECT={gps:'The ESP32 hears nothing on UART2, so every frame says fix 0 and 0 satellites.',
+  dht:'Every read fails, so temperature and humidity arrive as null.',
+  mpu:'mpu.begin() finds nothing at 0x68: the sketch prints “MPU6050 not found” and sends null motion values.'};
+const OKTXT={gps:'NMEA flows into UART2. A fix needs about 30 s of open sky on real hardware.',dht:'Reads succeed every 2 s.',mpu:'Found at 0x68 on the I²C bus. Press Reset if the program started before this was wired.'};
+
+let wires={},done=new Set(),cur='esp',sel=null;
+try{const s=JSON.parse(localStorage.getItem(KEY)||'{}');
+  for(const[k,v]of Object.entries(s.wires||{}))if(k in EXP&&ESP.includes(v))wires[k]=v;
+  for(const d of s.done||[])if(IDS.includes(d))done.add(d)}catch(e){}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({wires,done:[...done]}))}catch(e){}}
+
+function status(){
+  const ok=k=>wires[k]===EXP[k],st={pow:{},short:[]};
+  for(const m in MOD){st.pow[m]=ok(m+'.VCC')&&ok(m+'.GND');if(wires[m+'.VCC']==='GND'||wires[m+'.GND']==='3V3')st.short.push(m)}
+  st.gps=st.pow.gps&&ok('gps.TX')&&!st.short.includes('gps');
+  st.dht=st.pow.dht&&ok('dht.DATA')&&!st.short.includes('dht');
+  st.mpu=st.pow.mpu&&ok('mpu.SCL')&&ok('mpu.SDA')&&!st.short.includes('mpu');
+  st.complete=NEED.every(([k])=>ok(k));st.all=st.gps&&st.dht&&st.mpu;st.n=NEED.filter(([k])=>ok(k)).length;
+  return st}
+
+/* ---------- stage ---------- */
+let ph='';
+for(const p of ESP){const y=espY(p);ph+=`<circle class="dec" cx="150" cy="${y}" r="4"/><text class="pl" x="${ESPX-10}" y="${y+3.5}" text-anchor="end">${p}</text><circle class="pin" data-pin="esp.${p}" cx="${ESPX}" cy="${y}" r="6" role="button" aria-label="ESP32 pin ${p}, ${ESPT[p]}"><title>ESP32 ${p} · ${ESPT[p]}</title></circle>`}
+for(const[m,M]of Object.entries(MOD))Object.entries(M.pins).forEach(([p,t],i)=>{const y=M.y0+i*M.dy;
+  ph+=`<circle class="pin" data-pin="${m}.${p}" cx="${M.x}" cy="${y}" r="6" role="button" aria-label="${M.name} pin ${p}, ${t}"><title>${M.name} ${p} · ${t}</title></circle><text class="pl" x="${M.x+12}" y="${y+3.5}">${p}</text>`});
+$('gPins').innerHTML=ph;
+const HL={esp:['esp.D21','esp.D22','esp.RX2','esp.TX2','esp.D4','esp.3V3','esp.GND'],gps:Object.keys(MOD.gps.pins).map(p=>'gps.'+p),dht:Object.keys(MOD.dht.pins).map(p=>'dht.'+p),mpu:Object.keys(MOD.mpu.pins).map(p=>'mpu.'+p)};
+const CALL={
+  esp:[['ESP-WROOM-32: CPU + Wi-Fi',204,146,340,40],['Pin header: hover a pin',300,220,340,196],['Micro-USB: power + serial',225,391,340,380]],
+  gps:[['Antenna: needs open sky',748,86,340,30],['NEO-6M receiver chip',654,92,340,110],['TX pin → ESP32 RX2',575,106,340,190]],
+  dht:[['Grille: keep it in free air',725,230,340,196],['DATA: single-wire bus',595,230,340,262]],
+  mpu:[['Accel + gyro in one chip',711,351,340,300],['I²C pins: SCL and SDA',595,377,340,380]],
+  wiring:[],
+  program:[['USB cable to the laptop',225,391,340,380],['EN button = reset',175,374,340,318]]};
+function callouts(list){return list.map(([t,tx,ty,bx,by])=>{const w=Math.round(t.length*7.3+26),h=28,ax=tx>bx+w?bx+w:bx,ay=by+h/2;
+  return `<path class="lead" d="M${ax} ${ay} L${tx} ${ty}"/><circle class="tip" cx="${tx}" cy="${ty}" r="5"/><g class="co"><rect x="${bx}" y="${by}" width="${w}" height="${h}" rx="6"/><text x="${bx+12}" y="${by+18.5}">${esc(t)}</text></g>`}).join('')}
+function liveCalls(){const f=S.last,run=prog!=='off';
+  const g=!run?'GPS: board off':f.fix&&f.lat!=null?`GPS: fix, ${f.sats} sats`:`GPS: searching, ${f.sats??0} sats`;
+  const d=!run?'DHT22: board off':f.t!=null&&f.h!=null?`${f.t.toFixed(1)} °C · ${f.h.toFixed(0)} % RH`:'DHT22: no reading';
+  const m=!run?'MPU6050: board off':S.pr?`pitch ${S.pr.p.toFixed(0)}° · roll ${S.pr.r.toFixed(0)}°`:'MPU6050: no data';
+  return [[g,640,40,340,30],[d,725,180,340,190],[m,711,331,340,318],[`${S.frames} frames over USB`,225,391,340,380]]}
+function renderCalls(){$('gCall').innerHTML=callouts(cur==='monitor'?liveCalls():CALL[cur]||[])}
+function renderWires(){
+  $('gWires').innerHTML=Object.entries(wires).map(([k,t])=>{const[x1,y1]=modPos(k),y2=espY(t),[m,p]=k.split('.');
+    const cls=t!==EXP[k]?'bad '+m:p==='VCC'?'pw':p==='GND'?'gn':'data '+m;
+    const d=`M${x1} ${y1} C${x1-120} ${y1} ${ESPX+120} ${y2} ${ESPX} ${y2}`;
+    return `<path class="w ${cls}" d="${d}"/><path class="whit" data-wire="${k}" d="${d}"><title>${MOD[m].name} ${p} → ${t}${cur==='wiring'?' (click to remove)':''}</title></path>`}).join('')}
+function renderPins(){const hl=HL[cur]||[],w=cur==='wiring';
+  document.querySelectorAll('#gPins .pin').forEach(c=>{const k=c.dataset.pin;c.classList.toggle('hl',hl.includes(k));c.classList.toggle('sel',k===sel);c.setAttribute('tabindex',w?'0':'-1')})}
+function renderStage(){renderWires();renderPins();renderCalls();$('stagebox').classList.toggle('wiring',cur==='wiring')}
+
+function pick(k){
+  const isEsp=k.startsWith('esp.');
+  if(!sel||sel===k||sel.startsWith('esp.')===isEsp){sel=sel===k?null:k}
+  else{const mk=isEsp?sel:k,ep=(isEsp?k:sel).slice(4);wires[mk]=ep;sel=null;
+    const[m,p]=mk.split('.');$('wireNote').textContent=`${MOD[m].name} ${p} → ${ep}`+(EXP[mk]===ep?': correct.':'. Check the table: that is not where it goes.')}
+  changed()}
+$('stage').addEventListener('click',e=>{if(cur!=='wiring')return;
+  const w=e.target.closest('[data-wire]');if(w){delete wires[w.dataset.wire];changed();return}
+  const p=e.target.closest('[data-pin]');if(p)pick(p.dataset.pin)});
+$('stage').addEventListener('keydown',e=>{const p=e.target.closest('[data-pin]');if(p&&cur==='wiring'&&(e.key==='Enter'||e.key===' ')){e.preventDefault();pick(p.dataset.pin)}});
+
+function changed(){save();renderStage();renderWiring();const st=status();if(st.complete)markDone('wiring');setProg()}
+function renderWiring(){
+  const st=status(),out=[];
+  for(const m in MOD){const N=MOD[m].name;
+    if(st.short.includes(m))out.push(['bad',`${N}: short circuit`,'VCC or GND sits on the wrong rail. On a real bench this browns out the ESP32 or heats the module. Fix it before powering up.']);
+    else if(!st.pow[m])out.push(['warn',`${N} has no power`,'Connect VCC to 3V3 and GND to GND.']);
+    else{const bad=NEED.filter(([k])=>k.startsWith(m+'.')&&!/VCC|GND/.test(k)&&wires[k]!==EXP[k]&&!(k==='gps.RX'&&!wires[k]));
+      if(bad.length)out.push(['bad',`${N}: not right yet: ${bad.map(n=>n[0].split('.')[1]).join(', ')}`,EFFECT[m]]);
+      else out.push(['ok',`${N} is wired`,m==='gps'&&!wires['gps.RX']?'GPS RX is still open. That is fine: this sketch never sends to the GPS.':OKTXT[m]])}}
+  $('alerts').innerHTML=out.map(([c,h,p])=>`<div class="risk r-${c}"><div><h3>${esc(h)}</h3><p class="small muted">${esc(p)}</p></div></div>`).join('');
+  $('wireRows').innerHTML=NEED.map(([k,t])=>{const[m,p]=k.split('.'),w=wires[k];
+    const chip=w===t?'<span class="chip c-ok">connected</span>':w?`<span class="chip c-bad">on ${esc(w)}</span>`:'<span class="chip c-idle">open</span>';
+    return `<tr><td>${MOD[m].name} ${p}</td><td class="n">${t}</td><td>${p==='VCC'?'Power':p==='GND'?'Ground':'Data'}</td><td>${chip}</td></tr>`}).join('');
+  $('bNextWire').textContent=`Connect next wire (${st.n}/11)`;$('bNextWire').disabled=st.complete}
+$('bNextWire').addEventListener('click',()=>{const n=NEED.find(([k])=>wires[k]!==EXP[k]);if(!n)return;wires[n[0]]=n[1];$('wireNote').textContent=n[2];changed()});
+$('bAllWires').addEventListener('click',()=>{wires={...EXP};$('wireNote').textContent='All 11 wires connected.';changed()});
+$('bNoWires').addEventListener('click',()=>{wires={};sel=null;$('wireNote').textContent='Power and ground go first, then the data lines.';changed()});
+
+/* ---------- navigation ---------- */
+function markDone(id){if(!done.has(id)){done.add(id);save();renderProgress()}}
+function renderProgress(){
+  const i=IDS.indexOf(cur);
+  document.querySelectorAll('.sc').forEach(b=>{b.classList.toggle('done',done.has(b.dataset.go));if(b.dataset.go===cur)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current')});
+  [...$('bar').children].forEach((s,j)=>s.className=done.has(IDS[j])?'m':j===i?'p':'');
+  $('progN').textContent=$('stDone').textContent=done.size+'/7';$('mStep').textContent=(i+1)+' of 7'}
+function go(id){
+  if(!IDS.includes(id))id='esp';cur=id;sel=null;
+  document.querySelectorAll('.step').forEach(a=>a.hidden=a.dataset.step!==id);
+  const i=IDS.indexOf(id);$('bPrev').hidden=i===0;$('bNext').hidden=i===IDS.length-1;
+  if(i<IDS.length-1)$('bNext').textContent='Next: '+STEPS[i+1][1]+' →';
+  const card=document.querySelector(`.sc[data-go="${id}"]`);$('strip').scrollTo({left:card.offsetLeft-$('strip').offsetLeft-8});
+  renderProgress();renderStage();if(id==='wiring')renderWiring();if(id==='monitor')drawAll();setProg()}
+function nav(id){location.hash=id;if($('stagebox').getBoundingClientRect().top<0)$('stagebox').scrollIntoView()}
+$('strip').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)nav(b.dataset.go)});
+$('bPrev').addEventListener('click',()=>nav(IDS[IDS.indexOf(cur)-1]));
+$('bNext').addEventListener('click',()=>{const i=IDS.indexOf(cur);if(i<4)markDone(cur);nav(IDS[i+1])});
+addEventListener('hashchange',()=>go(location.hash.slice(1)));
+document.querySelectorAll('.tabs').forEach(t=>t.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  t.querySelectorAll('button').forEach(x=>x.setAttribute('aria-selected',String(x===b)));
+  t.parentElement.querySelectorAll(':scope>[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==b.dataset.tab)}));
+
+/* ---------- maths ---------- */
+function nmeaChecksum(body){let c=0;for(const ch of body)c^=ch.charCodeAt(0);return c.toString(16).toUpperCase().padStart(2,'0')}
+function nmeaCoord(deg,isLat){const a=Math.abs(deg),d=Math.floor(a),m=(a-d)*60;
+  return String(d).padStart(isLat?2:3,'0')+m.toFixed(4).padStart(7,'0')+','+(isLat?(deg<0?'S':'N'):(deg<0?'W':'E'))}
+function gga(f){const d=new Date(),t=pad(d.getUTCHours())+pad(d.getUTCMinutes())+pad(d.getUTCSeconds())+'.00';
+  const body=`GPGGA,${t},${nmeaCoord(f.lat,true)},${nmeaCoord(f.lon,false)},1,${pad(f.sats)},1.2,${(f.alt??0).toFixed(1)},M,0.0,M,,`;
+  return `$${body}*${nmeaChecksum(body)}`}
+function heatIndex(tC,h){const F=tC*9/5+32;let hi=0.5*(F+61+(F-68)*1.2+h*0.094);
+  if((hi+F)/2>=80){hi=-42.379+2.04901523*F+10.14333127*h-.22475541*F*h-.00683783*F*F-.05481717*h*h+.00122874*F*F*h+.00085282*F*h*h-.00000199*F*F*h*h;
+    if(h<13&&F>=80&&F<=112)hi-=((13-h)/4)*Math.sqrt((17-Math.abs(F-95))/17);
+    else if(h>85&&F>=80&&F<=87)hi+=((h-85)/10)*((87-F)/5)}
+  return (hi-32)*5/9}
+const hiBand=c=>c<27?['comfortable','c-ok']:c<32?['caution','c-idle']:c<41?['extreme caution','c-warn']:c<54?['danger','c-bad']:['extreme danger','c-bad'];
+// trust boundary: every field from the wire is range-checked; anything else becomes null
+const num=(v,lo,hi)=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi?v:null;
+function clean(o){return{fix:o.fix===1?1:0,sats:num(o.sats,0,40)??0,lat:num(o.lat,-90,90),lon:num(o.lon,-180,180),alt:num(o.alt,-500,20000),spd:num(o.spd,0,2000),
+  t:num(o.t,-40,80),h:num(o.h,0,100),ax:num(o.ax,-160,160),ay:num(o.ay,-160,160),az:num(o.az,-160,160),gx:num(o.gx,-40,40),gy:num(o.gy,-40,40),gz:num(o.gz,-40,40)}}
+
+/* ---------- simulated board ---------- */
+const S={paused:false,frames:0,monFrames:0,hT:[],hH:[],track:[],zero:{p:0,r:0},last:{},band:null,tilt:false,fix:null,raw:{p:0,r:0},pr:null};
+const sim={lat:-6.1754,lon:106.8272,hdg:40,ttfx:0,t:29,h:70,pp:0,pr:0,shake:0};
+let prog='off',timers=[],mpuAtBoot=false;
+function simFrame(){
+  const st=status(),now=Date.now(),dt=0.5;
+  if(!st.gps)sim.ttfx=now+3500;   // no power or no UART: the fix clock never starts
+  const fix=st.gps&&now>=sim.ttfx;
+  sim.t+=(+$('inT').value-sim.t)*0.15+rnd(0.05);
+  sim.h=Math.min(100,Math.max(0,sim.h+(+$('inH').value-sim.h)*0.15+rnd(0.3)));
+  if(fix){sim.hdg+=rnd(12);const m=4.5/3.6*dt;sim.lat+=m*Math.cos(sim.hdg*D2R)/110540;sim.lon+=m*Math.sin(sim.hdg*D2R)/(111320*Math.cos(sim.lat*D2R))}
+  sim.shake*=0.75;
+  const p=(+$('inP').value+rnd(0.3)+rnd(sim.shake))*D2R,r=(+$('inR').value+rnd(0.3)+rnd(sim.shake))*D2R,mp=st.mpu&&mpuAtBoot,dh=st.dht;
+  const f={fix:fix?1:0,sats:!st.gps?0:fix?7+Math.round(Math.random()*2):Math.min(3,Math.max(0,Math.floor((now-sim.ttfx+3500)/1200))),
+    lat:fix?sim.lat:null,lon:fix?sim.lon:null,alt:fix?8+rnd(0.5):null,spd:fix?4.5+rnd(0.4):null,
+    t:dh?sim.t:null,h:dh?sim.h:null,
+    ax:mp?-G*Math.sin(p)+rnd(0.05):null,ay:mp?G*Math.cos(p)*Math.sin(r)+rnd(0.05):null,az:mp?G*Math.cos(p)*Math.cos(r)+rnd(0.05):null,
+    gx:mp?(r-sim.pr)/dt+rnd(0.01):null,gy:mp?(p-sim.pp)/dt+rnd(0.01):null,gz:mp?rnd(0.01):null};
+  sim.pp=p;sim.pr=r;return f}
+const later=(ms,f)=>timers.push(setTimeout(f,ms));
+function clearT(){timers.forEach(clearTimeout);timers=[]}
+function upload(){
+  if(prog==='live')return;clearT();prog='uploading';setProg();log('');log('# Upload: esp32_iot_node.ino → ESP32 Dev Module');
+  ['Sketch uses 318642 bytes (24%) of program storage space.','Connecting.....','Chip is ESP32-D0WDQ6 (revision 1)','Writing at 0x00010000... (35 %)','Writing at 0x00040000... (100 %)','Hash of data verified.','Hard resetting via RTS pin...']
+    .forEach((l,i)=>later(260*(i+1),()=>log(l)));
+  later(260*8,boot)}
+function boot(){
+  clearT();const st=status();prog='running';mpuAtBoot=st.mpu;sim.ttfx=Date.now()+3500;S.fix=null;S.track=[];
+  log('ets Jun  8 2016 00:22:57');log('rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)');
+  if(!st.mpu)log('# MPU6050 not found at 0x68');
+  event('Board booted',st.all?'All three sensors answer':'Some sensors do not answer: check the wiring',!st.all);
+  if(st.all)markDone('program');setProg()}
+$('bUpload').addEventListener('click',upload);
+$('bReset').addEventListener('click',()=>{if(prog!=='running')return;log('--- EN pressed: reset ---');boot()});
+$('bOff').addEventListener('click',()=>{clearT();prog='off';log('# board powered off');setProg()});
+setInterval(()=>{if(prog==='running'&&!S.paused)handleLine(JSON.stringify(simFrame(),(k,v)=>typeof v==='number'?+v.toFixed(k==='lat'||k==='lon'?6:k[0]==='g'?4:2):v))},500);
+
+function setProg(){
+  const run=prog==='running'||prog==='live',st=status();
+  $('mBoard').textContent={off:'not programmed',uploading:'uploading…',running:'simulated, running',live:'real ESP32 over USB'}[prog];
+  $('stagebox').classList.toggle('running',run);
+  $('bUpload').disabled=prog==='uploading'||prog==='live';$('bReset').disabled=prog!=='running';$('bOff').disabled=prog==='off'||prog==='live';
+  $('bConn').textContent=prog==='live'?'Disconnect':'Connect ESP32 (USB)';
+  $('progWarn').hidden=st.all||prog==='live';$('notReady').hidden=run;
+  document.querySelectorAll('.simset').forEach(f=>f.disabled=prog==='live');document.querySelectorAll('.simb').forEach(b=>b.disabled=prog==='live')}
+$('bAuto').addEventListener('click',()=>{wires={...EXP};changed();upload()});
+
+/* ---------- ingest + render ---------- */
+function event(title,detail,hot){
+  const li=document.createElement('li');if(hot)li.className='hot';const d=new Date();
+  const w=document.createElement('span');w.className='when';w.textContent=pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());
+  const h=document.createElement('h3');h.textContent=title;const p=document.createElement('p');p.className='muted small';p.textContent=detail;
+  li.append(w,h,p);const ol=$('events');ol.prepend(li);while(ol.children.length>10)ol.lastChild.remove()}
+function log(line){const l=$('log');l.textContent+=line+'\n';const a=l.textContent.split('\n');if(a.length>80)l.textContent=a.slice(-80).join('\n');l.scrollTop=l.scrollHeight}
+function chip(el,text,cls){el.textContent=text;el.className='chip '+cls}
+const fmt=(v,d,u='')=>v==null?'—':v.toFixed(d)+u;
+function handleLine(line){
+  if(!line)return;log(line);if(line[0]!=='{')return;
+  let o;try{o=JSON.parse(line)}catch(e){log('# skipped: not valid JSON');return}
+  if(o&&typeof o==='object')ingest(o)}
+function ingest(raw){
+  const f=clean(raw);S.last=f;S.frames++;
+  if(cur==='monitor'&&++S.monFrames>=20)markDone('monitor');
+  const fix=!!(f.fix&&f.lat!=null&&f.lon!=null);
+  if(fix!==S.fix){if(S.fix!==null||fix)event(fix?'GPS fix acquired':'GPS fix lost',`${f.sats} satellites in view`,!fix);S.fix=fix}
+  $('gSat').textContent=f.sats;
+  if(fix){
+    $('gLat').textContent=Math.abs(f.lat).toFixed(6)+'° '+(f.lat<0?'S':'N');$('gLon').textContent=Math.abs(f.lon).toFixed(6)+'° '+(f.lon<0?'W':'E');
+    $('gPos').textContent=f.lat.toFixed(5)+', '+f.lon.toFixed(5);chip($('gFix'),'3D fix · '+f.sats+' sats','c-ok');
+    $('gSpd').textContent=fmt(f.spd,1,' km/h')+' · '+fmt(f.alt,0,' m');$('gNmea').textContent=gga(f);
+    const L=S.track.at(-1);if(!L||L.lat!==f.lat||L.lon!==f.lon){S.track.push({lat:f.lat,lon:f.lon});if(S.track.length>600)S.track.shift()}
+  }else{for(const id of['gLat','gLon','gSpd','gNmea'])$(id).textContent='—';$('gPos').textContent='No fix yet';chip($('gFix'),'searching · '+f.sats+' sats','c-idle')}
+  S.hT.push(f.t);S.hH.push(f.h);if(S.hT.length>HIST){S.hT.shift();S.hH.shift()}
+  $('dT').textContent=fmt(f.t,1,' °C');$('dH').textContent=fmt(f.h,1,' %');
+  if(f.t!=null&&f.h!=null){
+    const hi=heatIndex(f.t,f.h),[b,c]=hiBand(hi);
+    $('gClim').textContent=f.t.toFixed(1)+' °C · '+f.h.toFixed(0)+' %';$('dHI').textContent=hi.toFixed(1)+' °C';
+    chip($('gHeat'),'feels '+hi.toFixed(0)+' °C · '+b,c);chip($('dHIc'),b,c);
+    if(b!==S.band){if(S.band)event('Heat index: '+b,`${f.t.toFixed(1)} °C at ${f.h.toFixed(0)} % feels like ${hi.toFixed(1)} °C`,c==='c-bad');S.band=b}
+  }else{$('gClim').textContent='DHT22 read failed';chip($('gHeat'),'no reading','c-idle');$('dHI').textContent='—';chip($('dHIc'),'—','c-idle')}
+  if(f.ax!=null&&f.ay!=null&&f.az!=null){
+    const rp=Math.atan2(-f.ax,Math.hypot(f.ay,f.az))/D2R,rr=Math.atan2(f.ay,f.az)/D2R;
+    S.raw={p:rp,r:rr};const p=rp-S.zero.p,r=rr-S.zero.r,tilt=Math.max(Math.abs(p),Math.abs(r));S.pr={p,r};
+    $('mP').textContent=fmt(p,1,'°');$('mR').textContent=fmt(r,1,'°');
+    $('gTilt').textContent='pitch '+p.toFixed(0)+'° · roll '+r.toFixed(0)+'°';
+    chip($('gTiltC'),tilt>30?'tilt alarm':'level enough',tilt>30?'c-bad':'c-ok');
+    if((tilt>30)!==S.tilt){S.tilt=tilt>30;event(S.tilt?'Tilt alarm':'Tilt back in range',`pitch ${p.toFixed(1)}°, roll ${r.toFixed(1)}°`,S.tilt)}
+    $('pcb').style.transform=`rotateX(50deg) rotateY(${-p}deg) rotateX(${r}deg)`;
+  }else{S.pr=null;$('gTilt').textContent='MPU6050 not found';chip($('gTiltC'),'no reading','c-idle');$('mP').textContent=$('mR').textContent='—'}
+  axes('acc',[f.ax,f.ay,f.az].map(v=>v==null?null:v/G),2,2);
+  axes('gyr',[f.gx,f.gy,f.gz].map(v=>v==null?null:v/D2R),250,1);
+  $('mFrames').textContent=S.frames;
+  if(cur==='monitor'){drawAll();renderCalls()}}
+function axes(id,vals,range,d){
+  const el=$(id);if(!el.children.length)el.innerHTML=['X','Y','Z'].map(a=>`<div class="axrow"><span>${a}</span><div class="trk"><i></i></div><output>—</output></div>`).join('');
+  vals.forEach((v,i)=>{const row=el.children[i],bar=row.querySelector('i');
+    if(v==null){bar.style.width='0';row.querySelector('output').textContent='—';return}
+    const pc=Math.max(-50,Math.min(50,v/range*50));bar.style.left=(pc<0?50+pc:50)+'%';bar.style.width=Math.abs(pc)+'%';
+    row.querySelector('output').textContent=(v>=0?'+':'')+v.toFixed(d)})}
+function spark(s,arr,col,unit){
+  const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;const v=arr.filter(x=>x!=null);
+  if(!v.length){s.innerHTML=`<text x="${W/2}" y="${H/2}" text-anchor="middle" class="ax">waiting for data</text>`;return}
+  let lo=Math.min(...v),hi=Math.max(...v);if(hi-lo<2){const m=(hi+lo)/2;lo=m-1;hi=m+1}
+  const pr=W<420?40:52,x=i=>6+(W-6-pr)*(i+HIST-arr.length)/(HIST-1),y=q=>8+(H-16)*(1-(q-lo)/(hi-lo));
+  let d='',pen=false;arr.forEach((q,i)=>{if(q==null){pen=false;return}d+=(pen?'L':'M')+x(i).toFixed(1)+' '+y(q).toFixed(1);pen=true});
+  const li=arr.length-1,lv=arr[li];
+  s.innerHTML=`<line x1="6" x2="${W-pr}" y1="${y(hi)}" y2="${y(hi)}" stroke="var(--line)"/><line x1="6" x2="${W-pr}" y1="${y(lo)}" y2="${y(lo)}" stroke="var(--line)"/>
+    <text x="${W-pr+6}" y="${y(hi)+4}" class="ax">${hi.toFixed(1)}</text><text x="${W-pr+6}" y="${y(lo)+4}" class="ax">${lo.toFixed(1)}${unit}</text>
+    <path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>${lv!=null?`<circle cx="${x(li)}" cy="${y(lv)}" r="4" fill="${col}"/>`:''}`}
+function drawTrack(){
+  const s=$('track'),W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;
+  if(!S.track.length){s.innerHTML=`<text x="${W/2}" y="${H/2}" text-anchor="middle" class="ax">${prog==='off'?'Board is off':'Searching for satellites…'}</text>`;return}
+  const o=S.track[0],k=111320*Math.cos(o.lat*D2R),P=S.track.map(q=>[(q.lon-o.lon)*k,(q.lat-o.lat)*110540]);
+  const xs=P.map(p=>p[0]),ys=P.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const span=Math.max(40,x1-x0,y1-y0),cx=(x0+x1)/2,cy=(y0+y1)/2,sc=(Math.min(W,H)-48)/span;
+  const X=m=>W/2+(m-cx)*sc,Y=m=>H/2-(m-cy)*sc;
+  const nice=[5,10,20,50,100,200,500,1000,2000,5000].find(n=>n*sc>W/6)||5000,len=nice*sc,L=P.at(-1);
+  s.innerHTML=`<polyline points="${P.map(p=>X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join(' ')}" fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${X(P[0][0])}" cy="${Y(P[0][1])}" r="5" fill="var(--surface)" stroke="var(--ink)" stroke-width="2"/>
+    <circle cx="${X(L[0])}" cy="${Y(L[1])}" r="7" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>
+    <line x1="12" x2="${12+len}" y1="${H-14}" y2="${H-14}" stroke="var(--fg)" stroke-width="2"/><text x="${16+len}" y="${H-10}" class="ax">${nice} m</text>
+    <text x="${W-12}" y="18" text-anchor="end" class="ax">N ↑</text>`}
+function drawAll(){spark($('spT'),S.hT,'var(--accent)',' °C');spark($('spH'),S.hH,'var(--ink)',' %');drawTrack()}
+const ro=new ResizeObserver(drawAll);['spT','spH','track'].forEach(id=>ro.observe($(id)));
+
+/* ---------- Web Serial ---------- */
+let port=null,reader=null;
+async function connect(){
+  if(!('serial' in navigator)){log('# Web Serial is not available in this browser. Use desktop Chrome or Edge.');return}
+  try{port=await navigator.serial.requestPort();await port.open({baudRate:115200})}
+  catch(e){log('# Could not open the port: '+e.message);log('# If the page runs inside a sandboxed frame, save it as .html and open it from disk.');port=null;return}
+  clearT();prog='live';S.track=[];S.fix=null;setProg();event('Real ESP32 connected','Reading JSON lines at 115200 baud',false);markDone('program');
+  const dec=new TextDecoderStream(),piped=port.readable.pipeTo(dec.writable).catch(()=>{});reader=dec.readable.getReader();let buf='';
+  try{for(;;){const{value,done:end}=await reader.read();if(end)break;buf+=value;let i;
+    while((i=buf.indexOf('\n'))>=0){handleLine(buf.slice(0,i).trim());buf=buf.slice(i+1)}
+    if(buf.length>4096)buf=''}}  // a line this long is noise, not a frame
+  catch(e){log('# Read error: '+e.message)}
+  finally{reader.releaseLock();await piped;try{await port.close()}catch(e){}port=null;reader=null;prog='off';S.track=[];S.fix=null;
+    event('Real ESP32 disconnected','Upload again to use the simulated board',true);setProg()}}
+$('bConn').addEventListener('click',()=>{if(reader)reader.cancel().catch(()=>{});else connect()});
+
+/* ---------- controls ---------- */
+$('bCold').addEventListener('click',()=>{sim.ttfx=Date.now()+4000});
+$('bClr').addEventListener('click',()=>{S.track=S.track.slice(-1);drawTrack()});
+$('bShake').addEventListener('click',()=>{sim.shake=25});
+$('bZero').addEventListener('click',()=>{S.zero={...S.raw};event('Tilt zeroed',`offset pitch ${S.raw.p.toFixed(1)}°, roll ${S.raw.r.toFixed(1)}°`,false)});
+$('bUnzero').addEventListener('click',()=>{S.zero={p:0,r:0}});
+for(const[i,o,u]of[['inT','oT',' °C'],['inH','oH',' %'],['inP','oP','°'],['inR','oR','°']]){const f=()=>$(o).textContent=$(i).value+u;$(i).addEventListener('input',f);f()}
+$('sketch').textContent=$('sketchSrc').textContent.trim();
+$('bCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('sketch').textContent);$('bCopy').textContent='Copied'}
+  catch(e){const r=document.createRange();r.selectNodeContents($('sketch'));const s=getSelection();s.removeAllRanges();s.addRange(r);$('bCopy').textContent='Selected: press Ctrl/Cmd+C'}
+  setTimeout(()=>$('bCopy').textContent='Copy sketch',2500)});
+$('bRestart').addEventListener('click',()=>{clearT();prog='off';wires={};done=new Set();save();S.frames=S.monFrames=0;S.track=[];S.hT=[];S.hH=[];$('events').innerHTML='';$('log').textContent='';location.hash='esp';go('esp');renderWiring()});
+
+/* ---------- glossary: ? buttons, popover, A–Z list ---------- */
+const W='https://en.wikipedia.org/wiki/';
+const GL={
+  accel:['Accelerometer','Measures acceleration along each axis, gravity included. Lying flat and still, it reads about 1 g on Z and 0 on X and Y.',[['Wikipedia: Accelerometer',W+'Accelerometer']]],
+  adc:['ADC (analog-to-digital converter)','Turns a voltage into a number. A 16-bit ADC splits its range into 65 536 steps, so it can resolve very small changes.',[['Wikipedia: Analog-to-digital converter',W+'Analog-to-digital_converter']]],
+  almanac:['Almanac (GPS)','Coarse orbit data for every satellite, broadcast by each of them. With a saved almanac the receiver knows which satellites to look for, so it gets a fix faster.',[['Wikipedia: GPS signals',W+'GPS_signals']]],
+  baud:['Baud','Symbols per second on a serial line. With 8N1 framing each byte takes 10 bits, so 9600 baud moves about 960 bytes per second.',[['Wikipedia: Baud',W+'Baud']]],
+  bias:['Gyro bias','The small turn rate a gyroscope reports while it is perfectly still. Left in, it adds up to drift; the sketch averages 200 still samples at boot and subtracts them.',[['Wikipedia: Inertial measurement unit',W+'Inertial_measurement_unit'],['MPU-6050 product page','https://invensense.tdk.com/products/motion-tracking/6-axis/mpu-6050/']]],
+  ble:['Bluetooth / BLE','Bluetooth Low Energy is a low-power version of Bluetooth for small, infrequent data transfers, such as a sensor reading every few seconds.',[['Wikipedia: Bluetooth Low Energy',W+'Bluetooth_Low_Energy']]],
+  boot:['Download mode (BOOT)','If GPIO0 is low when the ESP32 resets, it waits for new firmware over serial instead of running the sketch. The BOOT button pulls GPIO0 low.',[['Espressif: Boot mode selection','https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html']]],
+  brownout:['Brown-out','The supply voltage sags below what the chip needs. The ESP32 detects it and resets, so a short circuit often shows up as endless reboots.',[['Wikipedia: Brownout',W+'Brownout_(electricity)']]],
+  capacitive:['Capacitive humidity sensor','A thin polymer film between two electrodes absorbs water vapour, which changes its capacitance. The sensor chip converts that change into % relative humidity.',[['Wikipedia: Hygrometer',W+'Hygrometer']]],
+  cep:['CEP (circular error probable)','The radius of a circle that holds 50 % of the position fixes. 2.5 m CEP means half the fixes land within 2.5 m of the true spot.',[['Wikipedia: Circular error probable',W+'Circular_error_probable']]],
+  checksum:['Checksum','A small value computed from the data so the receiver can detect corruption. NMEA uses the XOR of every character between $ and *, written as two hex digits.',[['Wikipedia: Checksum',W+'Checksum'],['gpsd: NMEA 0183 revealed','https://gpsd.gitlab.io/gpsd/NMEA.html']]],
+  dht22:['DHT22 (AM2302)','A low-cost digital temperature and humidity sensor from Aosong, sold under both names.',[['DHT22 datasheet (PDF)','https://www.sparkfun.com/datasheets/Sensors/Temperature/DHT22.pdf']]],
+  dhtlib:['DHT sensor library','Adafruit’s Arduino library that runs the DHT11/DHT22 timing protocol and returns °C and % RH.',[['GitHub: adafruit/DHT-sensor-library','https://github.com/adafruit/DHT-sensor-library']]],
+  dhtproto:['DHT single-wire protocol','The ESP32 pulls the data line low for at least 1 ms to start. The DHT22 answers with 40 bits; each bit is a high pulse whose length (about 26 µs or 70 µs) means 0 or 1.',[['DHT22 datasheet (PDF)','https://www.sparkfun.com/datasheets/Sensors/Temperature/DHT22.pdf']]],
+  dmp:['DMP (Digital Motion Processor)','A small processor inside the MPU6050 that can fuse accelerometer and gyro data on the chip. This sketch does not use it.',[['MPU-6050 product page','https://invensense.tdk.com/products/motion-tracking/6-axis/mpu-6050/']]],
+  dps:['°/s and rad/s','Units of turn rate (angular velocity). 1 rad/s ≈ 57.3 °/s. The Adafruit library reports rad/s; the page shows °/s.',[['Wikipedia: Angular velocity',W+'Angular_velocity']]],
+  dualcore:['Dual-core','Two CPU cores that run code at the same time. On the ESP32, the Wi-Fi stack usually runs on one core and your sketch on the other.',[['Wikipedia: Multi-core processor',W+'Multi-core_processor']]],
+  en:['EN button','Pulls the ESP32’s enable pin low, which resets the chip. The sketch then starts again from setup().',[['Espressif: ESP32-DevKitC guide','https://docs.espressif.com/projects/esp-idf/en/stable/esp32/hw-reference/esp32/get-started-devkitc.html']]],
+  esp32:['ESP32','Espressif’s family of low-cost microcontrollers with built-in Wi-Fi and Bluetooth.',[['ESP32 datasheet (PDF)','https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf']]],
+  espcore:['ESP32 board package','The Arduino core for ESP32: it adds ESP32 boards, the compiler and the uploader to the Arduino IDE.',[['Espressif: Installing Arduino-ESP32','https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html']]],
+  fix:['Fix (GPS)','The moment the receiver hears enough satellites to compute a position. A 3D fix includes altitude and needs at least four satellites.',[['Wikipedia: Time to first fix',W+'Time_to_first_fix']]],
+  flash:['Flash memory','Memory that keeps its contents without power. The sketch is stored here.',[['Wikipedia: Flash memory',W+'Flash_memory']]],
+  g:['g (standard gravity)','9.80665 m/s². An accelerometer at rest measures 1 g pointing up, which is how the page works out tilt.',[['Wikipedia: Standard gravity',W+'Standard_gravity']]],
+  gga:['GGA sentence','The NMEA sentence with UTC time, latitude, longitude, fix quality, satellite count, HDOP and altitude.',[['gpsd: NMEA 0183 revealed','https://gpsd.gitlab.io/gpsd/NMEA.html']]],
+  gnd:['GND (ground)','The 0 V reference that every signal is measured against. All modules must share the ESP32’s ground, or their signals mean nothing.',[['Wikipedia: Ground (electricity)',W+'Ground_(electricity)']]],
+  gpio:['GPIO','General-purpose input/output: a pin your code can read or drive high or low. On the ESP32 most GPIOs can also act as UART, I²C or SPI pins.',[['Wikipedia: GPIO',W+'General-purpose_input/output']]],
+  gps:['GPS','Global Positioning System. A receiver works out where it is from the signal travel times of at least four satellites.',[['Wikipedia: Global Positioning System',W+'Global_Positioning_System']]],
+  gyro:['Gyroscope (MEMS)','Measures how fast the board turns around each axis. In a MEMS gyro a tiny vibrating structure is pushed sideways by the Coriolis force when it turns.',[['Wikipedia: Vibrating structure gyroscope',W+'Vibrating_structure_gyroscope']]],
+  hdop:['HDOP','Horizontal dilution of precision: how much the satellite geometry multiplies the position error. Below 2 is good; above 5 is poor.',[['Wikipedia: Dilution of precision',W+'Dilution_of_precision_(navigation)']]],
+  heatindex:['Heat index','How hot it feels once humidity is taken into account. The page uses NOAA’s Rothfusz regression and NOAA’s caution and danger bands.',[['NOAA: The heat index equation','https://www.wpc.ncep.noaa.gov/html/heatindex_equation.shtml']]],
+  i2c:['I²C','Inter-Integrated Circuit: a two-wire bus (SDA data, SCL clock) where several chips share the same wires and each answers to its own address.',[['Wikipedia: I²C',W+'I%C2%B2C']]],
+  i2caddr:['I²C address','The 7-bit number a chip answers to on the bus. The MPU6050 uses 0x68, or 0x69 when its AD0 pin is high.',[['MPU-6050 product page','https://invensense.tdk.com/products/motion-tracking/6-axis/mpu-6050/']]],
+  ide:['Arduino IDE','The editor that compiles a sketch and uploads it to the board.',[['Arduino docs: Arduino IDE','https://docs.arduino.cc/software/ide/']]],
+  json:['JSON','JavaScript Object Notation: text made of key–value pairs, such as {"t":29.1}. The ESP32 can print it and the browser can read it directly.',[['json.org','https://www.json.org/json-en.html']]],
+  logic:['Logic level','The voltage that counts as a 1. The ESP32 uses 3.3 V; 5 V on one of its pins can damage it, so 5 V parts need a level shifter.',[['SparkFun: Logic levels','https://learn.sparkfun.com/tutorials/logic-levels']]],
+  mcu:['Microcontroller','A small computer on one chip, with CPU, memory and input/output pins, made to control hardware.',[['Wikipedia: Microcontroller',W+'Microcontroller']]],
+  mpu6050:['MPU6050','InvenSense (now TDK) 6-axis motion sensor: a 3-axis accelerometer and a 3-axis gyroscope in one package. The GY-521 is a common breakout board for it.',[['MPU-6050 product page','https://invensense.tdk.com/products/motion-tracking/6-axis/mpu-6050/']]],
+  mpulib:['Adafruit MPU6050 library','An Arduino library that configures the MPU6050 and returns acceleration in m/s² and rotation in rad/s.',[['GitHub: adafruit/Adafruit_MPU6050','https://github.com/adafruit/Adafruit_MPU6050']]],
+  n81:['8N1','UART framing: 8 data bits, no parity bit, 1 stop bit. It is the most common setting.',[['Wikipedia: 8-N-1',W+'8-N-1']]],
+  nan:['NaN','“Not a Number”, the floating-point value a failed DHT read returns. JSON cannot hold NaN, so the sketch sends null instead.',[['Wikipedia: NaN',W+'NaN']]],
+  nmea:['NMEA 0183','The standard text format GPS receivers send: one sentence per line, starting with $ and ending with a checksum.',[['Wikipedia: NMEA 0183',W+'NMEA_0183'],['gpsd: NMEA 0183 revealed','https://gpsd.gitlab.io/gpsd/NMEA.html']]],
+  null:['null (JSON)','JSON’s value for “no data”. The page shows it as a dash and keeps going.',[['json.org','https://www.json.org/json-en.html']]],
+  onewire:['Dallas 1-Wire','A different single-wire bus with device addresses, used by parts such as the DS18B20. The DHT22 is not compatible with it.',[['Wikipedia: 1-Wire',W+'1-Wire']]],
+  patch:['Patch antenna','A flat metal square over a ground plane: the ceramic tile on the NEO-6M kit. It receives best facing the open sky.',[['Wikipedia: Patch antenna',W+'Patch_antenna']]],
+  pitchroll:['Pitch and roll','Pitch tilts the nose up or down; roll tilts it left or right. Both come from the direction of gravity. Yaw (heading) cannot be found from gravity alone.',[['Wikipedia: Aircraft principal axes',W+'Aircraft_principal_axes'],['NXP AN3461: Tilt sensing with an accelerometer (PDF)','https://www.nxp.com/docs/en/application-note/AN3461.pdf']]],
+  pullup:['Pull-up resistor','A resistor (here 10 kΩ) from a data line to VCC. It holds the line high when nothing drives it low, so the line never floats.',[['Wikipedia: Pull-up resistor',W+'Pull-up_resistor']]],
+  rail:['Breadboard rail','The long strips along the edge of a breadboard, where many wires share 3.3 V or GND.',[['Wikipedia: Breadboard',W+'Breadboard']]],
+  regulator:['Voltage regulator','A part that turns a higher input voltage into a steady lower one, such as 5 V into 3.3 V.',[['Wikipedia: Voltage regulator',W+'Voltage_regulator']]],
+  rh:['Relative humidity (% RH)','The water vapour in the air as a percentage of the most the air can hold at that temperature. 100 % means saturated.',[['Wikipedia: Humidity',W+'Humidity']]],
+  rts:['RTS auto-reset','The uploader toggles the USB bridge’s RTS and DTR lines, which are wired to EN and GPIO0. That resets the ESP32 into download mode and back without pressing buttons.',[['Espressif: Boot mode selection','https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html']]],
+  serialmon:['Serial monitor','A window that shows the text the board prints over USB serial. Both sides must use the same baud rate, here 115200.',[['Arduino docs: Serial Monitor','https://docs.arduino.cc/software/ide-v2/tutorials/ide-v2-serial-monitor/']]],
+  short:['Short circuit','A direct path between supply and ground. Current spikes, parts heat up, and the supply collapses.',[['Wikipedia: Short circuit',W+'Short_circuit']]],
+  sketch:['Sketch','An Arduino program (.ino file): setup() runs once at boot, then loop() runs over and over.',[['Arduino docs: Sketches','https://docs.arduino.cc/learn/programming/sketches/']]],
+  spi:['SPI','Serial Peripheral Interface: a fast bus with a clock, two data lines and one chip-select line per device. Not used in this lab.',[['Wikipedia: Serial Peripheral Interface',W+'Serial_Peripheral_Interface']]],
+  sram:['SRAM','Static RAM: fast working memory for variables. Its contents are lost when power goes off.',[['Wikipedia: Static RAM',W+'Static_random-access_memory']]],
+  thermistor:['Thermistor','A resistor whose resistance changes strongly with temperature. In an NTC thermistor the resistance drops as it warms; the sensor measures that resistance and converts it to °C.',[['Wikipedia: Thermistor',W+'Thermistor']]],
+  tinygps:['TinyGPSPlus','A small Arduino library that parses NMEA sentences into latitude, longitude, speed, altitude and satellite count.',[['GitHub: mikalhart/TinyGPSPlus','https://github.com/mikalhart/TinyGPSPlus']]],
+  ttff:['Time to first fix (cold, hot start)','How long the receiver takes to get its first position. Cold start: no saved data, about 30 s or more. Hot start: recent orbit data still valid, about 1 s.',[['Wikipedia: Time to first fix',W+'Time_to_first_fix']]],
+  uart:['UART','Universal asynchronous receiver-transmitter: a two-wire serial link with no shared clock. TX sends and RX receives, so TX on one side goes to RX on the other, and both agree on the baud rate.',[['Wikipedia: UART',W+'Universal_asynchronous_receiver-transmitter']]],
+  ublox:['u-blox NEO-6M','A GPS receiver module from the Swiss company u-blox. The GY-NEO6MV2 board adds a regulator, a backup cell and a patch antenna.',[['u-blox: NEO-6 series','https://www.u-blox.com/en/product/neo-6-series']]],
+  unified:['Adafruit Unified Sensor','A shared base library that gives Adafruit sensor drivers one event format (sensors_event_t). The MPU6050 library needs it.',[['GitHub: adafruit/Adafruit_Sensor','https://github.com/adafruit/Adafruit_Sensor']]],
+  usbbridge:['USB-to-serial bridge (CP2102, CH340)','A chip that turns the ESP32’s UART into a USB serial port on the laptop. Windows and macOS may need its driver.',[['SparkFun: CH340 drivers','https://learn.sparkfun.com/tutorials/how-to-install-ch340-drivers']]],
+  utc:['UTC','Coordinated Universal Time: the world time standard, with no time zone or daylight saving. GPS sentences use it; Jakarta is UTC+7.',[['Wikipedia: UTC',W+'Coordinated_Universal_Time']]],
+  vcc:['VCC','The supply-voltage pin of a module, here fed from the ESP32’s 3V3 pin.',[['Wikipedia: IC power-supply pin',W+'IC_power-supply_pin']]],
+  webserial:['Web Serial API','A browser API (Chrome and Edge on desktop) that lets a web page open a serial port after you pick it.',[['MDN: Web Serial API','https://developer.mozilla.org/en-US/docs/Web/API/Web_Serial_API']]],
+  wifi:['Wi-Fi (802.11 b/g/n)','Wireless networking. b, g and n are the 2.4 GHz versions the ESP32 supports.',[['Wikipedia: IEEE 802.11',W+'IEEE_802.11']]],
+  wroom:['ESP-WROOM-32','The metal-can module that holds the ESP32 chip, its 4 MB flash, a crystal and the PCB antenna.',[['ESP32-WROOM-32 datasheet (PDF)','https://www.espressif.com/sites/default/files/documentation/esp32-wroom-32_datasheet_en.pdf']]],
+  xtensa:['Xtensa LX6','The CPU architecture, licensed from Cadence (Tensilica), that runs inside the ESP32.',[['Wikipedia: Tensilica',W+'Tensilica']]]};
+const refs=r=>r.map(([n,u])=>`<a href="${u}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join(' · ');
+document.querySelectorAll('.t').forEach(el=>{const g=GL[el.dataset.t];if(!g)return;
+  const b=document.createElement('button');b.type='button';b.className='q';b.textContent='?';b.dataset.t=el.dataset.t;
+  b.setAttribute('aria-label','What is '+g[0]+'?');b.setAttribute('aria-expanded','false');el.after(b)});
+$('gloss').innerHTML=Object.entries(GL).sort((a,b)=>a[1][0].localeCompare(b[1][0])).map(([k,[n,d,r]])=>`<dt id="g-${k}">${esc(n)}</dt><dd>${esc(d)}<span>${refs(r)}</span></dd>`).join('');
+const pop=document.createElement('div');pop.id='pop';pop.setAttribute('role','dialog');pop.hidden=true;document.body.append(pop);
+let popBtn=null;
+function openPop(b){
+  const[n,d,r]=GL[b.dataset.t];
+  pop.innerHTML=`<div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><h3>${esc(n)}</h3><button type="button" class="x" data-close aria-label="Close">×</button></div><p>${esc(d)}</p><p class="small muted">Reference: ${refs(r)}</p><button type="button" class="lk" data-gl="${b.dataset.t}">See all terms in the glossary</button>`;
+  pop.setAttribute('aria-label',n);pop.hidden=false;
+  if(popBtn)popBtn.setAttribute('aria-expanded','false');popBtn=b;b.setAttribute('aria-expanded','true');
+  const rc=b.getBoundingClientRect(),w=pop.offsetWidth,vw=document.documentElement.clientWidth;
+  pop.style.left=Math.max(12,Math.min(rc.left-20,vw-w-12))+scrollX+'px';pop.style.top=rc.bottom+scrollY+8+'px';
+  pop.querySelector('[data-close]').focus({preventScroll:true})}
+function closePop(refocus){if(pop.hidden)return;pop.hidden=true;if(popBtn){popBtn.setAttribute('aria-expanded','false');if(refocus)popBtn.focus({preventScroll:true})}popBtn=null}
+document.addEventListener('click',e=>{
+  const q=e.target.closest('button.q');
+  if(q){if(popBtn===q)closePop(true);else openPop(q);return}
+  if(e.target.closest('[data-close]')){closePop(true);return}
+  const g=e.target.closest('[data-gl]');
+  if(g){closePop(false);const dt=$('g-'+g.dataset.gl);dt.scrollIntoView({block:'center'});dt.classList.add('flash');setTimeout(()=>dt.classList.remove('flash'),1800);return}
+  if(!pop.contains(e.target))closePop(false)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closePop(true)});
+addEventListener('resize',()=>closePop(false));
+console.assert([...document.querySelectorAll('.t')].every(el=>GL[el.dataset.t]),'every marked term has a glossary entry');
+
+/* ---------- self-checks ---------- */
+console.assert(nmeaChecksum('GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,')==='47','NMEA checksum');
+console.assert(nmeaCoord(48.1173,true)==='4807.0380,N'&&nmeaCoord(-6.5,true)==='0630.0000,S','NMEA coord');
+const hiChk=heatIndex(32,70);console.assert(hiChk>39.5&&hiChk<41.5,'heat index',hiChk);
+console.assert(clean({lat:999,t:'x',fix:1}).lat===null&&clean({t:'x'}).t===null,'clean');
+{const keep=wires;wires={...EXP};const a=status();wires={'gps.VCC':'GND'};const b=status();wires=keep;
+ console.assert(a.complete&&a.all&&!b.pow.gps&&b.short.includes('gps'),'wiring status')}
+
+log('# serial monitor · 115200 baud · upload the sketch to start');
+renderWiring();go(location.hash.slice(1));
+}
+</script>
+</body></html>
